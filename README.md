@@ -2,6 +2,8 @@
 
 A full-stack intercity journey planner that finds available seat combinations across a route, even when there is no single seat available for the entire journey.
 
+**[Watch the RouteWeave demo video](docs/RouteWeave-Portfolio-Clean.mp4)** · A concept walkthrough showing seat changes and bus transfers.
+
 ## Features
 
 - **Seat-aware search:** find direct journeys, combine different seats on the same bus, or transfer to another bus at an intermediate stop.

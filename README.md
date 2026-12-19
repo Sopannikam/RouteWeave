@@ -1,26 +1,69 @@
-# RouteWeave
+# RouteWeave AI
 
-A seat-aware intercity journey planner built around a simple question: if a bus is full for part of the journey, can a passenger still reach the destination using the seats that are actually available?
+A full-stack intercity journey planner that finds available seat combinations across a route, even when there is no single seat available for the entire journey.
 
-## How it works
+## Features
 
-Consider Sam travelling from Sambhajinagar to Pune. RW101 has vacant seats until Ahilyanagar but is full beyond that stop. A conventional search may mark the whole journey unavailable. RouteWeave combines the available first segment with RW202, which departs Ahilyanagar 30 minutes later.
+- **Seat-aware search:** find direct journeys, combine different seats on the same bus, or transfer to another bus at an intermediate stop.
+- **Segment-level reservations:** reuse the same seat for passengers travelling on non-overlapping portions of a route.
+- **Concurrent booking:** reserve every leg in one transaction using JPA pessimistic locking and a PostgreSQL unique active-segment constraint.
+- **Passenger accounts:** JWT authentication, BCrypt password hashing and owner-scoped booking access.
+- **Five-minute seat holds:** reserve a journey temporarily, release expired holds and simulate payment confirmation.
+- **AI travel assistant:** interpret natural-language journey requests with Spring AI and retrieve relevant operator policy excerpts using pgvector similarity search, version filtering and source references.
 
-A second example uses Pune → Sambhajinagar → Nagpur. Two different seats are free on different portions of the same bus. The planner suggests a seat change at Sambhajinagar instead of a bus transfer.
+## Journey examples
 
-Both examples are included in the sample inventory. See [concept walkthrough](docs/demo.md).
+**Sambhajinagar → Ahilyanagar → Pune**
 
-## Running the project
+Sam wants to travel to Pune, but RW101 is fully booked after Ahilyanagar. RouteWeave finds an available seat on RW101 for the first segment and connects it with RW202, departing Ahilyanagar 30 minutes later.
 
-Requires Docker, Java 21 and Maven 3.9+, or Docker alone for the combined build.
+**Pune → Sambhajinagar → Nagpur**
+
+Two different seats are available on separate portions of the same bus. RouteWeave suggests changing seats at Sambhajinagar instead of transferring to another vehicle.
+
+Both scenarios are included in the sample inventory. See the [product walkthrough](docs/demo.md).
+
+## Technology stack
+
+| Layer | Technologies |
+| --- | --- |
+| Backend | Java 21, Spring Boot 3.5, Spring MVC, REST APIs |
+| Persistence | PostgreSQL 16, Spring Data JPA, Hibernate, Flyway |
+| Security | Spring Security, JWT, BCrypt |
+| AI and RAG | Spring AI, OpenAI, embeddings, pgvector |
+| Frontend | React, TypeScript, Vite |
+| Testing | JUnit 5, Testcontainers |
+| Build and deployment | Maven, Docker, Docker Compose, GitHub Actions |
+
+## Architecture
+
+```mermaid
+flowchart LR
+    W[React web app] --> C[REST controllers]
+    C --> P[Journey planner]
+    C --> B[Booking service]
+    B --> D[(PostgreSQL)]
+    C --> A[Travel assistant]
+    A --> P
+    A --> D
+    A -. optional .-> M[Spring AI models]
+```
+
+The route planner calculates availability using half-open stop intervals. The booking service verifies seat availability again inside a database transaction before creating a hold. The AI assistant has read-only access to route search and policy retrieval; booking decisions and fare calculations remain deterministic.
+
+See [design notes](docs/design.md) for the reservation model, transaction boundaries, database schema and AI architecture. The [API reference](docs/api.md) includes request and response examples.
+
+## Running locally
+
+With Docker installed:
 
 ```sh
 docker compose --profile app up --build
 ```
 
-Open http://127.0.0.1:8080. The bundled frontend can search the sample routes, register a local passenger, hold the itinerary for five minutes and simulate payment.
+Open http://127.0.0.1:8080. Search either sample journey, register a passenger account, reserve the selected itinerary and confirm the simulated booking.
 
-For development, start a database, then run Spring Boot and React separately:
+To run the backend and frontend separately, use Java 21, Maven and Node.js:
 
 ```sh
 docker compose up -d postgres
@@ -37,31 +80,9 @@ npm run dev
 
 Open http://127.0.0.1:5173.
 
-## Implementation
+## AI travel assistant
 
-- Java 21, Spring Boot 3.5, Spring MVC, Spring Security and Spring Data JPA.
-- PostgreSQL 16, Flyway migrations and a unique active-segment constraint; JPA pessimistic locks protect atomic multi-leg reservations.
-- JWT passenger authentication, BCrypt password storage and owner-scoped booking operations.
-- React, TypeScript and Vite for search results, seat changes, transfers, hold countdown and simulated confirmation.
-- Spring AI with optional OpenAI chat and embedding models, plus pgvector retrieval over versioned sample operator policy sections. No model is permitted to reserve a seat or change availability.
-
-```mermaid
-flowchart LR
-    W[React web app] --> C[REST controllers]
-    C --> P[Journey planner]
-    C --> B[Booking service]
-    B --> D[(PostgreSQL)]
-    C --> A[Travel assistant]
-    A --> P
-    A --> D
-    A -. optional .-> M[Spring AI models]
-```
-
-Read [the design notes](docs/design.md) for the reservation transaction, half-open intervals, schema and AI trade-offs. [API examples](docs/api.md) cover the main request payloads.
-
-## Policy assistant
-
-Without an API key, the assistant searches the fictional operator's active policy edition and returns the matching text. To enable vector retrieval and generated answers, supply an OpenAI API key locally and activate the ai profile.
+The assistant uses retrieval-augmented generation to answer questions against a versioned corpus of sample operator policies. Policy excerpts are available without an API key. Enable vector retrieval and generated answers by supplying an OpenAI API key locally and activating the `ai` profile.
 
 PowerShell:
 
@@ -77,9 +98,9 @@ export OPENAI_API_KEY="your-key"
 mvn spring-boot:run -Dspring-boot.run.profiles=ai
 ```
 
-Try “Can I take luggage from Sambhajinagar to Pune?” The assistant can interpret the city pair, call the normal search service and show retrieved policy sources alongside its answer. Keep API keys out of the repository.
+Example: “Can I take luggage from Sambhajinagar to Pune?” The assistant returns matching journeys and relevant policy references, alongside a generated explanation when the AI profile is enabled.
 
-## Tests
+## Testing and verification
 
 ```sh
 mvn verify
@@ -88,8 +109,8 @@ npm install
 npm run build
 ```
 
-Unit tests cover direct selection, seat reuse, same-bus seat changes and transfers. Testcontainers tests target real PostgreSQL/pgvector and cover competing transactions, all-or-nothing holds, expiry, ownership, repeat confirmation and policy-version filtering. Docker is required for the integration tests; they are skipped if Docker is unavailable.
+The [first CI run](https://github.com/Sopannikam/RouteWeave/actions/runs/50462073948) completed the Maven and React production builds successfully, with four passing route-planner unit tests. Four database integration tests require Docker and were skipped on the runner. These tests cover competing reservations, atomic holds, expiry, booking ownership and policy-version filtering. The live AI profile has not been verified end to end.
 
-## Project status
+## Project scope
 
-Personal portfolio project under active development. This branch contains an expanded implementation, not a production service. The [initial CI run](https://github.com/Sopannikam/RouteWeave/actions/runs/50462073948) passed the Maven build and React production build. Four planner unit tests passed; four database integration tests were skipped because Docker was unavailable on the runner. The PostgreSQL/pgvector flow and live AI profile still need end-to-end verification. The timetable, operator policies and payment flow are simulated; no real tickets are sold. No live bus-operator feed, refunds, multi-day routing or unrestricted graph search is included.
+RouteWeave is a self-contained portfolio implementation using fictional intercity timetables, sample operator policies and simulated payments. The journey engine supports direct travel and up to one seat change or bus transfer. It does not connect to real transport operators or sell actual tickets.

@@ -92,4 +92,4 @@ Unit tests cover direct selection, seat reuse, same-bus seat changes and transfe
 
 ## Project status
 
-Personal portfolio project under active development. This branch contains an expanded implementation, not a production service. The full build, database integration and live AI profile still need end-to-end verification. The timetable, operator policies and payment flow are simulated; no real tickets are sold. No live bus-operator feed, refunds, multi-day routing or unrestricted graph search is included.
+Personal portfolio project under active development. This branch contains an expanded implementation, not a production service. The [initial CI run](https://github.com/Sopannikam/RouteWeave/actions/runs/50462073948) passed the Maven build and React production build. Four planner unit tests passed; four database integration tests were skipped because Docker was unavailable on the runner. The PostgreSQL/pgvector flow and live AI profile still need end-to-end verification. The timetable, operator policies and payment flow are simulated; no real tickets are sold. No live bus-operator feed, refunds, multi-day routing or unrestricted graph search is included.

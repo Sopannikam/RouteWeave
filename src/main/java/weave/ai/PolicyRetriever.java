@@ -15,15 +15,17 @@ public class PolicyRetriever {
     static final String OPERATOR="weave-demo", VERSION="2026-01";
     private final JdbcTemplate jdbc;
     private final ObjectProvider<EmbeddingModel> models;
+    private final AiCalls calls;
 
-    public PolicyRetriever(JdbcTemplate jdbc,ObjectProvider<EmbeddingModel> models) {
-        this.jdbc=jdbc; this.models=models;
+    public PolicyRetriever(JdbcTemplate jdbc,ObjectProvider<EmbeddingModel> models,AiCalls calls) {
+        this.jdbc=jdbc; this.models=models; this.calls=calls;
     }
 
     public Evidence retrieve(String question) {
         EmbeddingModel model=models.getIfAvailable();
         if (model != null) {
             try {
+                return calls.embedding(() -> {
                 indexMissing(model);
                 String vector=vector(model.embed(question));
                 var sources=jdbc.query("""
@@ -34,6 +36,7 @@ public class PolicyRetriever {
                     """,(rs,n) -> new Source(rs.getString(1),rs.getString(2),rs.getString(3),
                             rs.getString(4),rs.getString(5)),OPERATOR,VERSION,vector,vector);
                 return new Evidence(sources,true);
+                });
             } catch (RuntimeException e) {
                 // A provider failure must not stop deterministic route search.
             }

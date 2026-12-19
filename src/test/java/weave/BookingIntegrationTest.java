@@ -8,24 +8,39 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.*;
-import org.testcontainers.utility.DockerImageName;
+import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.test.annotation.DirtiesContext;
 import weave.booking.BookingService;
 import weave.Planner.LegRequest;
 import static org.junit.jupiter.api.Assertions.*;
 
-@SpringBootTest
-@Testcontainers(disabledWithoutDocker=true)
+@SpringBootTest(properties={"routeweave.expiry-scan-ms=3600000","routeweave.notifications.enabled=false","spring.flyway.enabled=false"})
+@DirtiesContext(classMode=DirtiesContext.ClassMode.AFTER_CLASS)
 class BookingIntegrationTest {
-    @Container static final PostgreSQLContainer<?> POSTGRES=new PostgreSQLContainer<>(
-        DockerImageName.parse("pgvector/pgvector:pg16").asCompatibleSubstituteFor("postgres"));
+    // Native PostgreSQL runs without Docker. Apply the actual booking migrations,
+    // leaving the vector-dependent policy schema to PolicyIntegrationTest.
+    static final EmbeddedPostgres POSTGRES = startDatabase();
+
+    static EmbeddedPostgres startDatabase() {
+        try {
+            var pg=EmbeddedPostgres.builder().start();
+            var migrations=new ResourceDatabasePopulator(
+                    new ClassPathResource("db/migration/V1__booking_schema.sql"),
+                    new ClassPathResource("db/migration/V3__booking_lifecycle.sql"));
+            migrations.execute(pg.getPostgresDatabase());
+            return pg;
+        } catch (Exception e) { throw new IllegalStateException("Cannot start PostgreSQL booking tests",e); }
+    }
 
     @DynamicPropertySource static void database(DynamicPropertyRegistry properties) {
-        properties.add("spring.datasource.url",POSTGRES::getJdbcUrl);
-        properties.add("spring.datasource.username",POSTGRES::getUsername);
-        properties.add("spring.datasource.password",POSTGRES::getPassword);
+        properties.add("spring.datasource.url",() -> POSTGRES.getJdbcUrl("postgres","postgres"));
+        properties.add("spring.datasource.username",() -> "postgres");
+        properties.add("spring.datasource.password",() -> "");
     }
+
+    @AfterAll static void closeDatabase() throws Exception { POSTGRES.close(); }
 
     @Autowired BookingService bookings;
     @Autowired JdbcTemplate jdbc;
@@ -35,15 +50,17 @@ class BookingIntegrationTest {
 
     @BeforeEach void cleanBookings() {
         String dynamic="select id from booking where owner_email <> 'sample@routeweave.test'";
+        jdbc.update("delete from booking_notification where booking_id in ("+dynamic+")");
+        jdbc.update("delete from payment_attempt where booking_id in ("+dynamic+")");
         jdbc.update("delete from seat_allocation where booking_id in ("+dynamic+")");
         jdbc.update("delete from booking_leg where booking_id in ("+dynamic+")");
         jdbc.update("delete from booking where owner_email <> 'sample@routeweave.test'");
     }
 
     @Test void competingTransactionsHaveExactlyOneWinner() throws Exception {
-        int n=20;
+        int n=100;
         CountDownLatch ready=new CountDownLatch(n),go=new CountDownLatch(1);
-        try (var executor=Executors.newFixedThreadPool(n)) {
+        try (var executor=Executors.newVirtualThreadPerTaskExecutor()) {
             List<Future<Boolean>> results=new ArrayList<>();
             for(int i=0;i<n;i++) {
                 final String owner="passenger"+i+"@test.invalid";
@@ -69,10 +86,15 @@ class BookingIntegrationTest {
         var expired=bookings.hold("one@test.invalid",TRANSFER);
         jdbc.update("update booking set expires_at=now()-interval '1 second' where id=?",expired.id());
         assertEquals("EXPIRED",bookings.get("one@test.invalid",expired.id()).state());
+        assertTrue(bookings.expire(expired.id()));
+        assertFalse(bookings.expire(expired.id()));
+        assertEquals("EXPIRED",jdbc.queryForObject("select state from booking where id=?",String.class,expired.id()));
+        assertEquals(0,jdbc.queryForObject("select count(*) from seat_allocation where active and booking_id=?",Integer.class,expired.id()));
         assertThrows(BookingService.Conflict.class,() -> bookings.confirm("one@test.invalid",expired.id()));
         var replacement=bookings.hold("two@test.invalid",TRANSFER);
         assertEquals("CONFIRMED",bookings.confirm("two@test.invalid",replacement.id()).state());
         assertEquals("CONFIRMED",bookings.confirm("two@test.invalid",replacement.id()).state());
+        assertEquals(1,jdbc.queryForObject("select count(*) from payment_attempt where booking_id=?",Integer.class,replacement.id()));
         assertThrows(NoSuchElementException.class,() -> bookings.get("one@test.invalid",replacement.id()));
     }
 

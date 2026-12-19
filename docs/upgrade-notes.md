@@ -16,7 +16,7 @@ After commit, reservation events update metrics and advance the Redis cache gene
 - OpenAPI is available at /swagger-ui.html. Route search and booking history accept page and size. Error responses include a code, timestamp and correlation ID. Health is public; administrative metrics are protected with ROLE_ADMIN.
 
 ## Verification
-Run `mvn verify`. Booking integration tests start native PostgreSQL without Docker and apply the actual booking migrations; the pgvector policy integration test still needs Docker. The booking suite sends 100 competing transactions against the same two-leg itinerary, checks one winner, 99 conflicts and exactly two allocations. It also checks persisted expiry, rollback on an unavailable second leg and the simulated payment ledger. These are test assertions, not published measurements until executed.
+Run `mvn verify`. Booking integration tests start native PostgreSQL without Docker and apply the actual booking migrations; the pgvector policy integration test still needs Docker. The booking suite sends 100 competing transactions against the same two-leg itinerary, checks one winner, 99 conflicts and exactly two allocations. It also checks persisted expiry, rollback on an unavailable second leg and the simulated payment ledger. These assertions passed in the [verified CI run](https://github.com/Sopannikam/RouteWeave/actions/runs/50504266201), along with the planner and policy tests (eight total, zero skipped). This is a service-level integration test; the k6 HTTP script and production throughput remain unmeasured.
 
 Use `docker compose --profile app up --build` to start the website, PostgreSQL/pgvector and Redis. To manually inspect a representative query plan, run:
 

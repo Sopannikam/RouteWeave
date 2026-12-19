@@ -1,27 +1,29 @@
 # HTTP API
 
-Base URL: http://127.0.0.1:8080. JSON requests use Content-Type: application/json.
+Base URL: http://127.0.0.1:8080. [Interactive OpenAPI](http://127.0.0.1:8080/swagger-ui.html) lists the endpoints.
 
 | Method | Path | Access |
 | --- | --- | --- |
 | GET | /api/cities | Public |
-| GET | /api/routes?from=Sambhajinagar&to=Pune | Public |
+| GET | /api/routes?from=Sambhajinagar&to=Pune&page=0&size=20 | Public |
 | POST | /api/auth/register | Public |
 | POST | /api/auth/login | Public |
+| POST | /api/auth/refresh | Valid refresh token |
+| POST | /api/auth/logout | Refresh token |
 | POST | /api/holds | Bearer JWT |
+| GET | /api/bookings?page=0&size=20 | Passenger |
 | GET | /api/bookings/{id} | Booking owner |
 | POST | /api/holds/{id}/confirm | Booking owner |
-| POST | /api/assistant | Public (local demo) |
+| GET | /api/notifications | Passenger |
+| GET | /api/admin/booking-counts | ADMIN |
+| POST | /api/assistant | Public |
+| POST | /api/assistant/stream | Public, SSE |
+| GET | /actuator/health | Public |
+| GET | /actuator/prometheus | ADMIN |
 
-## Journey example
+Register using `{"email":"sam@example.test","password":"route-demo-123"}`. Keep the returned access JWT in memory and include it as `Authorization: Bearer <token>`. It expires after 15 minutes; the rotating refresh token is exchanged with `{"refreshToken":"<token>"}`.
 
-Register an account:
-
-```json
-{"email":"sam@example.test","password":"route-demo-123"}
-```
-
-Use the returned token in the Authorization header as Bearer <token>. Search for Sambhajinagar to Pune and hold a returned option by submitting the selected bus, seat and stop indices. The initial example is:
+## Example: two-leg hold
 
 ```json
 [
@@ -30,14 +32,14 @@ Use the returned token in the Authorization header as Bearer <token>. Search for
 ]
 ```
 
-The hold response contains a booking UUID and expiration timestamp. Send an empty JSON object to the confirmation endpoint before expiry to simulate paying. The server recomputes the route, times and fare; these fields are never accepted from the client.
+The hold response contains a booking UUID and expiry timestamp. Send an empty JSON object to the confirmation endpoint before expiry to simulate payment. The server recomputes itinerary times and fares. Repeated confirmation returns the existing confirmed booking; an expired hold cannot confirm.
 
-An invalid itinerary returns 400. An unavailable seat or expired hold returns 409. Missing credentials return 401 and another passenger's booking returns 404.
+Validation errors return 400, unavailable seats or expired holds return 409, owner-scoped missing bookings return 404, and rate limits return 429. Error bodies include code, message, timestamp and correlation ID. Authentication failures may be handled by Spring Security.
 
-## Policy and route assistant
+## Assistant
 
 ```json
 {"question":"Can I take luggage from Sambhajinagar to Pune?"}
 ```
 
-The response includes the route options, source excerpts with IDs and versions, an answer and the retrieval mode (RAG, VECTOR_EXCERPTS or KEYWORD_EXCERPTS). Excerpts are available without an API key. See design.md for limitations.
+The JSON endpoint returns routes, policy sources, answer, and retrieval mode. The streaming endpoint uses a POST body and emits SSE `meta`, `delta`, `done`, or a fallback `result` event; each data field is JSON. No API key is required for keyword fallback. Generated responses and vector search require an OpenAI key and the `ai` profile.

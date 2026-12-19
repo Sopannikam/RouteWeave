@@ -2,7 +2,7 @@
 
 A full-stack intercity journey planner that finds available seat combinations across a route, even when there is no single seat available for the entire journey.
 
-**[Watch the RouteWeave demo video](docs/RouteWeave-Portfolio-Clean.mp4)** · A concept walkthrough showing seat changes and bus transfers.
+**[Watch the engineering walkthrough (1:54)](docs/RouteWeave-Engineering-Overview.mp4)** — Sam's journey, seat changes, bus transfers, booking reliability and the travel assistant. [Original concept video](docs/RouteWeave-Portfolio-Clean.mp4).
 
 ## Features
 
@@ -54,7 +54,7 @@ flowchart LR
     A -. optional .-> M[Spring AI models]
 ```
 
-The route planner calculates availability using half-open stop intervals. The booking service verifies seat availability again inside a database transaction before creating a hold. The AI assistant has read-only access to route search and policy retrieval; booking decisions and fare calculations remain deterministic.
+The route planner calculates availability using half-open stop intervals. Redis is an optional browsing cache and never decides whether a booking may proceed. The booking service verifies seat availability again inside a database transaction before creating a hold. The AI assistant has read-only access to route search and policy retrieval; booking decisions and fare calculations remain deterministic.
 
 See the [backend reliability update](docs/upgrade-notes.md) for expiry, caching, security, and known limitations. See [design notes](docs/design.md) for the reservation model, transaction boundaries, database schema and AI architecture. The [API reference](docs/api.md) includes request and response examples.
 
@@ -114,7 +114,11 @@ npm install
 npm run build
 ```
 
-The upgraded integration suite starts native PostgreSQL without Docker for its 100-request booking concurrency test; the policy integration test still requires pgvector in Docker. The [first CI run](https://github.com/Sopannikam/RouteWeave/actions/runs/50462073948) completed the Maven and React production builds successfully, with four passing route-planner unit tests. Four database integration tests require Docker and were skipped on the runner. These tests cover competing reservations, atomic holds, expiry, booking ownership and policy-version filtering. The live AI profile has not been verified end to end. Check the [latest Actions runs](https://github.com/Sopannikam/RouteWeave/actions) for upgrade build and test status. No throughput or latency numbers are claimed without a measured run.
+The [verified CI run](https://github.com/Sopannikam/RouteWeave/actions/runs/50504266201) passed both the Maven and React production builds. All eight JUnit tests passed without skips: four planner tests, three native PostgreSQL booking integration tests and one pgvector policy integration test.
+
+In the booking concurrency test, 100 virtual-thread tasks compete for the same two-leg itinerary. The assertions passed: **one successful hold, 99 conflicts and exactly two active allocations** (one per leg). The suite also verifies persisted expiration, atomic rollback and repeat confirmation of the simulated payment ledger. This is a service-level concurrency test, not an HTTP throughput benchmark.
+
+The Redis cache, live AI provider and k6 HTTP stress script have not been benchmarked end to end. The policy integration test verifies keyword fallback and version filtering without an API key. See [upgrade notes](docs/upgrade-notes.md) for limitations and reproducible commands.
 
 ## Project scope
 

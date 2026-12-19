@@ -1,0 +1,123 @@
+package weave.booking;
+
+import java.sql.Timestamp;
+import java.time.*;
+import java.util.*;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import weave.Planner;
+import weave.Planner.*;
+
+@Service
+public class BookingService {
+    public record Booking(UUID id, String state, Instant expiresAt, Itinerary itinerary) {}
+    private record Header(UUID id, String owner, String state, Instant expiresAt) {}
+    private final JdbcTemplate jdbc;
+    private final TripSeatRepository seats;
+    private final Planner planner;
+    private final Clock clock;
+
+    public BookingService(JdbcTemplate jdbc, TripSeatRepository seats, Planner planner, Clock clock) {
+        this.jdbc=jdbc; this.seats=seats; this.planner=planner; this.clock=clock;
+    }
+
+    @Transactional(readOnly=true)
+    public List<Itinerary> search(String from, String to) {
+        // One snapshot of occupied segments, rather than a SQL query per possible seat.
+        Set<String> occupied = new HashSet<>(jdbc.queryForList("""
+            select a.seat_id || ':' || a.segment_no from seat_allocation a
+            join booking b on b.id=a.booking_id
+            where a.active and (b.state='CONFIRMED' or (b.state='HELD' and b.expires_at > ?))
+            """, String.class, Timestamp.from(clock.instant())));
+        return planner.search(from,to,l -> {
+            for (int i=l.start();i<l.end();i++) if (occupied.contains(seatId(l)+":"+i)) return false;
+            return true;
+        });
+    }
+
+    @Transactional
+    public Booking hold(String owner, List<LegRequest> requests) {
+        if (requests == null || requests.isEmpty() || requests.size()>2)
+            throw new IllegalArgumentException("Choose one or two legs");
+        List<Leg> legs=requests.stream().map(planner::leg).toList();
+        Itinerary itinerary=planner.itinerary(legs);
+        lockSeats(legs);
+        Instant now=clock.instant();
+        for (Leg leg : legs) {
+            String seat=seatId(leg);
+            // Expired holds don't block new bookings. Only release rows for locked seats.
+            jdbc.update("""
+                update seat_allocation set active=false
+                where seat_id=? and active and booking_id in
+                (select id from booking where state='HELD' and expires_at <= ?)
+                """, seat, Timestamp.from(now));
+            Integer count=jdbc.queryForObject("""
+                select count(*) from seat_allocation
+                where seat_id=? and active and segment_no >= ? and segment_no < ?
+                """, Integer.class, seat, leg.start(), leg.end());
+            if (count != null && count>0) throw new Conflict("A selected seat is no longer available");
+        }
+        UUID id=UUID.randomUUID();
+        Instant expiry=now.plusSeconds(300);
+        jdbc.update("insert into booking(id,owner_email,state,expires_at) values(?,?,'HELD',?)",
+                id,owner,Timestamp.from(expiry));
+        int order=0;
+        for (Leg leg : legs) {
+            jdbc.update("insert into booking_leg(booking_id,leg_no,bus,seat_no,start_stop,end_stop) values(?,?,?,?,?,?)",
+                    id,order++,leg.bus(),leg.seat(),leg.start(),leg.end());
+            for (int i=leg.start();i<leg.end();i++)
+                jdbc.update("insert into seat_allocation(booking_id,seat_id,segment_no,active) values(?,?,?,true)",
+                        id,seatId(leg),i);
+        }
+        return new Booking(id,"HELD",expiry,itinerary);
+    }
+
+    @Transactional
+    public Booking confirm(String owner, UUID id) {
+        Header h=header(owner,id,true);
+        var itinerary=loadItinerary(id);
+        lockSeats(itinerary.legs());
+        if (h.state().equals("CONFIRMED")) return new Booking(id,h.state(),null,itinerary);
+        if (!h.state().equals("HELD") || !clock.instant().isBefore(h.expiresAt()))
+            throw new Conflict("Hold expired; search again");
+        // This is a simulated payment confirmation, not a payment gateway.
+        jdbc.update("update booking set state='CONFIRMED', expires_at=null where id=?",id);
+        return new Booking(id,"CONFIRMED",null,itinerary);
+    }
+
+    @Transactional(readOnly=true)
+    public Booking get(String owner, UUID id) {
+        Header h=header(owner,id,false);
+        String state=h.state().equals("HELD") && !clock.instant().isBefore(h.expiresAt()) ? "EXPIRED" : h.state();
+        return new Booking(id,state,h.expiresAt(),loadItinerary(id));
+    }
+
+    private Header header(String owner,UUID id,boolean lock) {
+        return jdbc.query("select id,owner_email,state,expires_at from booking where id=? and owner_email=?" +
+                (lock ? " for update" : ""), (rs,n) -> {
+            Timestamp expiry=rs.getTimestamp("expires_at");
+            return new Header(rs.getObject("id",UUID.class),rs.getString("owner_email"),
+                    rs.getString("state"),expiry==null ? null : expiry.toInstant());
+        },id,owner).stream().findFirst().orElseThrow(() -> new NoSuchElementException("Booking not found"));
+    }
+
+    private Itinerary loadItinerary(UUID id) {
+        List<Leg> legs=jdbc.query("select bus,seat_no,start_stop,end_stop from booking_leg where booking_id=? order by leg_no",
+                (rs,n) -> planner.leg(new LegRequest(rs.getString("bus"),rs.getInt("seat_no"),
+                        rs.getInt("start_stop"),rs.getInt("end_stop"))),id);
+        return planner.itinerary(legs);
+    }
+
+    private void lockSeats(List<Leg> legs) {
+        // Sorting is essential when multiple seat rows are acquired in one transaction.
+        legs.stream().map(BookingService::seatId).distinct().sorted()
+                .forEach(id -> seats.lock(id).orElseThrow(() -> new IllegalArgumentException("Unknown seat")));
+    }
+
+    private static String seatId(Leg leg) { return leg.bus()+":"+leg.seat(); }
+
+    public static class Conflict extends RuntimeException {
+        public Conflict(String message) { super(message); }
+    }
+}

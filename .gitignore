@@ -1,5 +1,11 @@
 target/
 .idea/
+.vscode/
 *.iml
 .env
-*.class
+.env.*
+!.env.example
+node_modules/
+dist/
+*.log
+.DS_Store

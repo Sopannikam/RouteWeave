@@ -1,0 +1,111 @@
+import React, { useEffect, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import './style.css'
+
+type Leg = { bus:string; seat:number; start:number; end:number; from:string; to:string; departure:string; arrival:string; fare:number }
+type Journey = {type:'DIRECT'|'SEAT_CHANGE'|'TRANSFER'; legs:Leg[]; fare:number; arrival:string}
+type Booking = {id:string; state:'HELD'|'CONFIRMED'|'EXPIRED'; expiresAt:string|null; itinerary:Journey}
+type Auth = {token:string; email:string; expiresAt:string}
+type Source = {id:string; operator:string; version:string; section:string; content:string}
+type Reply = {answer:string; mode:string; sources:Source[]; routes:Journey[]}
+const money=(n:number)=> new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:0}).format(n)
+const time=(value:string)=>value.slice(0,5)
+const title=(j:Journey)=>j.type==='DIRECT'?'Stay in one seat':j.type==='SEAT_CHANGE'?'Change seats, stay on the bus':'Change buses'
+async function api<T>(path:string, body?:unknown, token?:string):Promise<T> {
+  const response=await fetch('/api'+path,{
+    method:body===undefined?'GET':'POST',
+    headers:{...(body===undefined?{}:{'Content-Type':'application/json'}),...(token?{Authorization:'Bearer '+token}:{})},
+    ...(body===undefined?{}:{body:JSON.stringify(body)})
+  })
+  if (!response.ok) {
+    let message='Request failed ('+response.status+')'
+    try { const data=await response.json(); message=data.message||message } catch {}
+    if (response.status===401) message='Please sign in and try again.'
+    throw new Error(message)
+  }
+  return response.json() as Promise<T>
+}
+function RouteCard({route,disabled,hold}:{route:Journey;disabled:boolean;hold:()=>void}) {
+  return <article className="route-card">
+    <div className="card-top"><div><span className="tag">{title(route)}</span><h3>{route.legs[0].from} → {route.legs.at(-1)?.to}</h3></div><strong className="price">{money(route.fare)}</strong></div>
+    <div className="legs">{route.legs.map((l,i)=><React.Fragment key={l.bus+':'+l.seat+':'+l.start}>
+      {i>0&&<div className="connection">{route.type==='TRANSFER'?'Switch buses':'Move to seat '+l.seat} at {l.from}</div>}
+      <div className="leg"><div><strong>{time(l.departure)}</strong><span>{l.from}</span></div><div className="track"><span>{l.bus} · Seat {l.seat}</span><i/></div><div className="right"><strong>{time(l.arrival)}</strong><span>{l.to}</span></div></div>
+    </React.Fragment>)}</div>
+    <button className="primary" disabled={disabled} onClick={hold}>Hold itinerary · 5 min</button>
+  </article>
+}
+function App(){
+  const [cities,setCities]=useState<string[]>(['Sambhajinagar','Ahilyanagar','Pune','Nagpur'])
+  const [from,setFrom]=useState('Sambhajinagar'),[to,setTo]=useState('Pune')
+  const [routes,setRoutes]=useState<Journey[]>([]),[searched,setSearched]=useState(false)
+  const [auth,setAuth]=useState<Auth|null>(null),[email,setEmail]=useState(''),[password,setPassword]=useState('')
+  const [booking,setBooking]=useState<Booking|null>(null),[now,setNow]=useState(Date.now())
+  const [pending,setPending]=useState<Journey|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState('')
+  const [question,setQuestion]=useState('Can I take luggage from Sambhajinagar to Pune?')
+  const [reply,setReply]=useState<Reply|null>(null),[asking,setAsking]=useState(false),[askError,setAskError]=useState('')
+  useEffect(()=>{api<string[]>('/cities').then(setCities).catch(e=>setError(e.message))},[])
+  useEffect(()=>{const timer=window.setInterval(()=>setNow(Date.now()),1000);return ()=>window.clearInterval(timer)},[])
+  async function search(origin=from,destination=to){
+    setBusy(true);setError('');setSearched(true);setRoutes([])
+    try{setRoutes(await api<Journey[]>('/routes?'+new URLSearchParams({from:origin,to:destination})))}catch(e){setError((e as Error).message)}finally{setBusy(false)}
+  }
+  async function login(register:boolean){
+    setBusy(true);setError('')
+    try{const session=await api<Auth>('/auth/'+(register?'register':'login'),{email,password});setAuth(session);setPassword('');if(pending){setPending(null);await hold(pending,session)}}catch(e){setError((e as Error).message)}finally{setBusy(false)}
+  }
+  async function hold(j:Journey,session=auth){
+    if(!session){setPending(j);setError('Sign in or create a demo account to reserve these seats.');return}
+    setBusy(true);setError('')
+    try{setBooking(await api<Booking>('/holds',j.legs.map(({bus,seat,start,end})=>({bus,seat,start,end})),session.token));setNow(Date.now())}
+    catch(e){setError((e as Error).message)}finally{setBusy(false)}
+  }
+  async function confirm(){
+    if(!auth||!booking)return
+    setBusy(true);setError('')
+    try{setBooking(await api<Booking>('/holds/'+booking.id+'/confirm',{},auth.token))}catch(e){setError((e as Error).message)}finally{setBusy(false)}
+  }
+  async function ask(){
+    setAsking(true);setAskError('');setReply(null)
+    try{setReply(await api<Reply>('/assistant',{question}))}catch(e){setAskError((e as Error).message)}finally{setAsking(false)}
+  }
+  const remaining=booking?.expiresAt?Math.max(0,Math.ceil((Date.parse(booking.expiresAt)-now)/1000)):0
+  const liveHold=booking?.state==='HELD'&&remaining>0
+  return <main>
+    <nav><a href="/" className="brand"><span className="mark">↝</span> RouteWeave</a><span className="nav-note">Sample intercity network</span>{auth&&<button className="secondary" onClick={()=>{setAuth(null);setBooking(null);setPending(null)}}>Sign out</button>}</nav>
+    <div className="hero"><div><p className="eyebrow">Seat-aware travel planning</p><h1>Find a seat<br/>all the way.</h1><p>When a bus has no single seat for your entire trip, connect the available segments without losing your journey.</p></div><div className="hero-route"><span>Pune</span><i/><span>Sambhajinagar</span><i/><span>Nagpur</span></div></div>
+    <form className="search" onSubmit={e=>{e.preventDefault();void search()}}>
+      <label>From<select value={from} onChange={e=>setFrom(e.target.value)}>{cities.map(c=><option key={c}>{c}</option>)}</select></label>
+      <button type="button" className="swap" aria-label="Swap cities" onClick={()=>{setFrom(to);setTo(from)}}>⇄</button>
+      <label>To<select value={to} onChange={e=>setTo(e.target.value)}>{cities.map(c=><option key={c}>{c}</option>)}</select></label>
+      <button className="primary" disabled={busy||from===to}>Find routes</button>
+    </form>
+    <div className="examples"><span>Try an example:</span><button onClick={()=>{setFrom('Sambhajinagar');setTo('Pune');void search('Sambhajinagar','Pune')}} disabled={busy}>Bus transfer</button><button onClick={()=>{setFrom('Pune');setTo('Nagpur');void search('Pune','Nagpur')}} disabled={busy}>Seat change</button></div>
+    {error&&<p role="alert" className="error">{error}</p>}
+    <div className="layout"><section aria-live="polite"><h2>Journey options</h2>
+      {!searched&&<p className="muted">Choose your departure and destination to check available seats.</p>}
+      {busy&&<p>Working…</p>}
+      {searched&&!busy&&!routes.length&&<p>No routes found for this pair.</p>}
+      {routes.map((r,i)=><RouteCard key={i} route={r} disabled={busy||!!liveHold} hold={()=>void hold(r)}/>)}
+    </section><aside>
+      {!auth?<section className="panel"><h2>Passenger account</h2><p className="muted">Use a demo email and password to hold an itinerary.</p><form onSubmit={e=>{e.preventDefault();void login(false)}}>
+        <label>Email<input required type="email" value={email} onChange={e=>setEmail(e.target.value)}/></label>
+        <label>Password<input required minLength={8} type="password" value={password} onChange={e=>setPassword(e.target.value)}/></label>
+        <div className="actions"><button className="primary" disabled={busy}>Sign in</button><button type="button" className="secondary" disabled={busy||!email||password.length<8} onClick={()=>void login(true)}>Register</button></div>
+      </form></section>:<section className="panel"><h2>Passenger</h2><p>{auth.email}</p>{!booking&&<p className="muted">Select a route to make a reservation.</p>}</section>}
+      {booking&&<section className="panel booking"><h2>{booking.state==='CONFIRMED'?'Booking confirmed':liveHold?'Seats held':'Hold expired'}</h2><p>{booking.itinerary.legs.map(l=>l.bus+' / seat '+l.seat).join(' → ')}</p><strong>{money(booking.itinerary.fare)}</strong>
+        {liveHold&&<><p className="timer">{Math.floor(remaining/60)}:{String(remaining%60).padStart(2,'0')} remaining</p><button className="primary" disabled={busy} onClick={()=>void confirm()}>Simulate payment &amp; confirm</button></>}
+        <small>Reference: {booking.id}</small>
+      </section>}
+      <section className="panel assistant"><h2>Travel assistant</h2><p className="muted">Ask about a journey or the sample operator's luggage and transfer policies.</p><textarea maxLength={500} rows={4} value={question} onChange={e=>setQuestion(e.target.value)}/><button className="primary" disabled={asking||!question.trim()} onClick={()=>void ask()}>{asking?'Looking up policies…':'Ask'}</button>
+        {askError&&<p role="alert" className="error">{askError}</p>}
+        {reply&&<div aria-live="polite"><p>{reply.answer}</p><small>{reply.mode==='RAG'?'AI answer with retrieved sources':'Retrieved policy excerpts'}</small>
+          {reply.sources.map(s=><details key={s.id}><summary>{s.section} · {s.id}</summary><p>{s.content}</p><small>Weave Demo · version {s.version}</small></details>)}
+          {reply.routes.length>0&&<button className="secondary" onClick={()=>{setRoutes(reply.routes);setSearched(true);setFrom(reply.routes[0].legs[0].from);setTo(reply.routes[0].legs.at(-1)!.to)}}>View matching routes</button>}
+        </div>}
+      </section>
+    </aside></div>
+    <footer>RouteWeave · Fictional schedules and policies · All bookings are simulated</footer>
+  </main>
+}
+createRoot(document.getElementById('root')!).render(<App/>)

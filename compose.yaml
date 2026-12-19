@@ -1,0 +1,32 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_DB: routeweave
+      POSTGRES_USER: routeweave
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-routeweave}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - routeweave-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U routeweave -d routeweave"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+  app:
+    profiles: ["app"]
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SERVER_ADDRESS: 0.0.0.0
+      DB_URL: jdbc:postgresql://postgres:5432/routeweave
+      DB_USER: routeweave
+      DB_PASSWORD: ${DB_PASSWORD:-routeweave}
+      ROUTEWEAVE_JWT_SECRET: ${ROUTEWEAVE_JWT_SECRET:-}
+    ports:
+      - "127.0.0.1:8080:8080"
+volumes:
+  routeweave-db:

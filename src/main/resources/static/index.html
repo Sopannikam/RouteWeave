@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RouteWeave • Journey planner</title>
+<style>
+body{max-width:740px;margin:8vh auto;background:#f4f6f2;color:#103536;font:17px/1.55 system-ui;padding:18px}
+header{font-weight:800;color:#067459}h1{font-size:clamp(32px,6vw,52px);line-height:1.1;letter-spacing:-.04em}
+form,article{background:white;border:1px solid #dae4dd;border-radius:18px;padding:22px;margin:16px 0}
+form{display:flex;flex-wrap:wrap;align-items:end;gap:15px}
+select,button{display:block;font:inherit;border:1px solid #ccd9d2;padding:10px;border-radius:9px}
+button{background:#075f50;color:white;cursor:pointer;padding-inline:20px}button:disabled{opacity:.6}
+small,label{color:#526963}strong{color:#076850}
+</style>
+<header>◉ ── ◉　RouteWeave</header>
+<h1>Find a seat all the way.</h1>
+<p>RW101 fills up at Ahilyanagar. Try the full journey to discover a connecting bus.</p>
+<form><label>From<select id="origin"></select></label><label>To<select id="dest"></select></label><button>Find routes</button></form>
+<section aria-live="polite"></section>
+<small>Demo timetable · Local times in IST · Simulated bookings only</small>
+<script>
+const form=document.querySelector('form'), out=document.querySelector('section');
+const [src,dst]=form.querySelectorAll('select');
+for(const city of ['Sambhajinagar','Ahilyanagar','Pune']){
+  for(const select of [src,dst])select.add(new Option(city,city));
+}
+dst.selectedIndex=2;
+async function api(url,data){
+  const r=await fetch('/api/'+url,data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{});
+  if(!r.ok)throw Error('Availability changed or hold expired. Search again.');
+  return r.json();
+}
+function add(parent,tag,value){
+  const e=document.createElement(tag);e.textContent=value;parent.append(e);return e;
+}
+form.onsubmit=async event=>{
+  event.preventDefault();
+  out.textContent='Checking seats…';
+  try{
+    const options=await api('routes?'+new URLSearchParams({from:src.value,to:dst.value}));
+    out.textContent=options.length?'':'No seats on this route. Try another city pair.';
+    for(const legs of options){
+      const card=add(out,'article','');
+      add(card,'strong',legs.length===1?'Direct':'Change buses at '+legs[0].to);
+      for(const l of legs){
+        add(card,'p',l.departure.slice(0,5)+' '+l.from+' → '+l.arrival.slice(0,5)+' '+l.to);
+        add(card,'small',l.bus+' · Seat '+l.seat);
+      }
+      const action=add(card,'button','Hold for 5 minutes');
+      let id;
+      action.onclick=async()=>{
+        action.disabled=true;
+        try{
+          if(!id){
+            const hold=await api('holds',legs);id=hold.id;
+            out.replaceChildren(card);
+            action.textContent='Confirm demo booking';action.disabled=false;
+            add(card,'p','Hold expires at '+new Date(hold.expires).toLocaleTimeString()+' (your time)');
+          }else{
+            await api('holds/'+id+'/confirm',{});
+            card.lastChild.remove();action.textContent='Confirmed';
+          }
+        }catch(e){out.textContent=e.message}
+      };
+    }
+  }catch(e){out.textContent=e.message}
+};
+form.requestSubmit();
+</script></html>

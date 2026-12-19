@@ -5,7 +5,7 @@ import './style.css'
 type Leg = { bus:string; seat:number; start:number; end:number; from:string; to:string; departure:string; arrival:string; fare:number }
 type Journey = {type:'DIRECT'|'SEAT_CHANGE'|'TRANSFER'; legs:Leg[]; fare:number; arrival:string}
 type Booking = {id:string; state:'HELD'|'CONFIRMED'|'EXPIRED'; expiresAt:string|null; itinerary:Journey}
-type Auth = {token:string; email:string; expiresAt:string}
+type Auth = {token:string; email:string; expiresAt:string; refreshToken:string}
 type Source = {id:string; operator:string; version:string; section:string; content:string}
 type Reply = {answer:string; mode:string; sources:Source[]; routes:Journey[]}
 const money=(n:number)=> new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:0}).format(n)
@@ -54,20 +54,47 @@ function App(){
     setBusy(true);setError('')
     try{const session=await api<Auth>('/auth/'+(register?'register':'login'),{email,password});setAuth(session);setPassword('');if(pending){setPending(null);await hold(pending,session)}}catch(e){setError((e as Error).message)}finally{setBusy(false)}
   }
+  async function fresh(session:Auth):Promise<Auth>{
+    if(Date.parse(session.expiresAt)-Date.now()>30000)return session
+    const renewed=await api<Auth>('/auth/refresh',{refreshToken:session.refreshToken})
+    setAuth(renewed);return renewed
+  }
   async function hold(j:Journey,session=auth){
     if(!session){setPending(j);setError('Sign in or create a demo account to reserve these seats.');return}
     setBusy(true);setError('')
-    try{setBooking(await api<Booking>('/holds',j.legs.map(({bus,seat,start,end})=>({bus,seat,start,end})),session.token));setNow(Date.now())}
+    try{session=await fresh(session);setBooking(await api<Booking>('/holds',j.legs.map(({bus,seat,start,end})=>({bus,seat,start,end})),session.token));setNow(Date.now())}
     catch(e){setError((e as Error).message)}finally{setBusy(false)}
   }
   async function confirm(){
     if(!auth||!booking)return
     setBusy(true);setError('')
-    try{setBooking(await api<Booking>('/holds/'+booking.id+'/confirm',{},auth.token))}catch(e){setError((e as Error).message)}finally{setBusy(false)}
+    try{const session=await fresh(auth);setBooking(await api<Booking>('/holds/'+booking.id+'/confirm',{},session.token))}catch(e){setError((e as Error).message)}finally{setBusy(false)}
   }
   async function ask(){
     setAsking(true);setAskError('');setReply(null)
-    try{setReply(await api<Reply>('/assistant',{question}))}catch(e){setAskError((e as Error).message)}finally{setAsking(false)}
+    try{
+      const response=await fetch('/api/assistant/stream',{method:'POST',headers:{'Content-Type':'application/json','Accept':'text/event-stream'},body:JSON.stringify({question})})
+      if(!response.ok||!response.body)throw new Error('Assistant request failed ('+response.status+')')
+      const reader=response.body.getReader(),decoder=new TextDecoder()
+      let buffer='',current:Reply|null=null
+      while(true){
+        const {done,value}=await reader.read()
+        buffer+=decoder.decode(value,{stream:!done})
+        buffer=buffer.replace(/\r\n/g,'\n')
+        let split:number
+        while((split=buffer.indexOf('\n\n'))>=0){
+          const block=buffer.slice(0,split);buffer=buffer.slice(split+2)
+          const kind=block.split('\n').find(line=>line.startsWith('event:'))?.slice(6).trim()
+          const data=block.split('\n').filter(line=>line.startsWith('data:')).map(line=>line.slice(5).trimStart()).join('\n')
+          if(!data)continue
+          const payload=JSON.parse(data)
+          if(kind==='meta'||kind==='result'){current=payload as Reply;setReply(current)}
+          else if(kind==='delta'&&current){current={...current,answer:current.answer+payload};setReply(current)}
+        }
+        if(done)break
+      }
+      if(!current)throw new Error('No response received')
+    }catch(e){setAskError((e as Error).message)}finally{setAsking(false)}
   }
   const remaining=booking?.expiresAt?Math.max(0,Math.ceil((Date.parse(booking.expiresAt)-now)/1000)):0
   const liveHold=booking?.state==='HELD'&&remaining>0

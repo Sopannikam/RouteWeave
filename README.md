@@ -10,7 +10,10 @@ A full-stack intercity journey planner that finds available seat combinations ac
 - **Segment-level reservations:** reuse the same seat for passengers travelling on non-overlapping portions of a route.
 - **Concurrent booking:** reserve every leg in one transaction using JPA pessimistic locking and a PostgreSQL unique active-segment constraint.
 - **Passenger accounts:** JWT authentication, BCrypt password hashing and owner-scoped booking access.
-- **Five-minute seat holds:** reserve a journey temporarily, release expired holds and simulate payment confirmation.
+- **Reservation lifecycle:** configurable five-minute holds, scheduled expiry with ShedLock, idempotent simulated payment ledger and asynchronous in-app notifications.
+- **Reliability:** optional 45-second Redis browsing cache, request deadlines and circuit breakers around AI calls, keyword fallback and streaming assistant responses.
+- **API and security:** OpenAPI, paginated search/history, consistent validation errors, rotating hashed refresh tokens, role-based admin metrics and request rate limits.
+- **Observability:** Actuator, Micrometer/Prometheus, booking counters and correlation IDs.
 - **AI travel assistant:** interpret natural-language journey requests with Spring AI and retrieve relevant operator policy excerpts using pgvector similarity search, version filtering and source references.
 
 ## Journey examples
@@ -30,12 +33,12 @@ Both scenarios are included in the sample inventory. See the [product walkthroug
 | Layer | Technologies |
 | --- | --- |
 | Backend | Java 21, Spring Boot 3.5, Spring MVC, REST APIs |
-| Persistence | PostgreSQL 16, Spring Data JPA, Hibernate, Flyway |
-| Security | Spring Security, JWT, BCrypt |
-| AI and RAG | Spring AI, OpenAI, embeddings, pgvector |
+| Persistence | PostgreSQL 16, Spring Data JPA, Hibernate, Flyway, Redis |
+| Security | Spring Security, JWT, BCrypt, Bucket4j |
+| AI and RAG | Spring AI, OpenAI, embeddings, pgvector, Resilience4j |
 | Frontend | React, TypeScript, Vite |
 | Testing | JUnit 5, Testcontainers |
-| Build and deployment | Maven, Docker, Docker Compose, GitHub Actions |
+| Build and deployment | Maven, Docker, Docker Compose, GitHub Actions, ShedLock, Actuator, Micrometer |
 
 ## Architecture
 
@@ -53,7 +56,7 @@ flowchart LR
 
 The route planner calculates availability using half-open stop intervals. The booking service verifies seat availability again inside a database transaction before creating a hold. The AI assistant has read-only access to route search and policy retrieval; booking decisions and fare calculations remain deterministic.
 
-See [design notes](docs/design.md) for the reservation model, transaction boundaries, database schema and AI architecture. The [API reference](docs/api.md) includes request and response examples.
+See the [backend reliability update](docs/upgrade-notes.md) for expiry, caching, security, and known limitations. See [design notes](docs/design.md) for the reservation model, transaction boundaries, database schema and AI architecture. The [API reference](docs/api.md) includes request and response examples.
 
 ## Running locally
 
@@ -68,7 +71,7 @@ Open http://127.0.0.1:8080. Search either sample journey, register a passenger a
 To run the backend and frontend separately, use Java 21, Maven and Node.js:
 
 ```sh
-docker compose up -d postgres
+docker compose up -d postgres redis
 mvn spring-boot:run
 ```
 
@@ -111,7 +114,7 @@ npm install
 npm run build
 ```
 
-The [first CI run](https://github.com/Sopannikam/RouteWeave/actions/runs/50462073948) completed the Maven and React production builds successfully, with four passing route-planner unit tests. Four database integration tests require Docker and were skipped on the runner. These tests cover competing reservations, atomic holds, expiry, booking ownership and policy-version filtering. The live AI profile has not been verified end to end.
+The upgraded integration suite contains a 100-request concurrency test. The [first CI run](https://github.com/Sopannikam/RouteWeave/actions/runs/50462073948) completed the Maven and React production builds successfully, with four passing route-planner unit tests. Four database integration tests require Docker and were skipped on the runner. These tests cover competing reservations, atomic holds, expiry, booking ownership and policy-version filtering. The live AI profile has not been verified end to end. Check the [latest Actions runs](https://github.com/Sopannikam/RouteWeave/actions) for upgrade build and test status. No throughput or latency numbers are claimed without a measured run.
 
 ## Project scope
 

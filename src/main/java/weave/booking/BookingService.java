@@ -4,6 +4,8 @@ import java.sql.Timestamp;
 import java.time.*;
 import java.util.*;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import weave.Planner;
@@ -17,9 +19,13 @@ public class BookingService {
     private final TripSeatRepository seats;
     private final Planner planner;
     private final Clock clock;
+    private final ApplicationEventPublisher events;
+    private final long holdSeconds;
 
-    public BookingService(JdbcTemplate jdbc, TripSeatRepository seats, Planner planner, Clock clock) {
-        this.jdbc=jdbc; this.seats=seats; this.planner=planner; this.clock=clock;
+    public BookingService(JdbcTemplate jdbc, TripSeatRepository seats, Planner planner, Clock clock, ApplicationEventPublisher events,
+                          @Value("${routeweave.hold-seconds:300}") long holdSeconds) {
+        this.jdbc=jdbc; this.seats=seats; this.planner=planner; this.clock=clock; this.events=events; this.holdSeconds=holdSeconds;
+        if (holdSeconds <= 0) throw new IllegalArgumentException("Hold duration must be positive");
     }
 
     @Transactional(readOnly=true)
@@ -59,7 +65,7 @@ public class BookingService {
             if (count != null && count>0) throw new Conflict("A selected seat is no longer available");
         }
         UUID id=UUID.randomUUID();
-        Instant expiry=now.plusSeconds(300);
+        Instant expiry=now.plusSeconds(holdSeconds);
         jdbc.update("insert into booking(id,owner_email,state,expires_at) values(?,?,'HELD',?)",
                 id,owner,Timestamp.from(expiry));
         int order=0;
@@ -70,6 +76,7 @@ public class BookingService {
                 jdbc.update("insert into seat_allocation(booking_id,seat_id,segment_no,active) values(?,?,?,true)",
                         id,seatId(leg),i);
         }
+        events.publishEvent(new BookingEvent(id, owner, "HELD"));
         return new Booking(id,"HELD",expiry,itinerary);
     }
 
@@ -81,9 +88,31 @@ public class BookingService {
         if (h.state().equals("CONFIRMED")) return new Booking(id,h.state(),null,itinerary);
         if (!h.state().equals("HELD") || !clock.instant().isBefore(h.expiresAt()))
             throw new Conflict("Hold expired; search again");
-        // This is a simulated payment confirmation, not a payment gateway.
+        // Simulated payment ledger: one durable idempotency key per booking.
+        jdbc.update("insert into payment_attempt(booking_id,idempotency_key,status) values(?,?,\'SUCCEEDED\') on conflict (booking_id) do nothing", id,id);
         jdbc.update("update booking set state='CONFIRMED', expires_at=null where id=?",id);
+        events.publishEvent(new BookingEvent(id, owner, "CONFIRMED"));
         return new Booking(id,"CONFIRMED",null,itinerary);
+    }
+
+    @Transactional
+    public boolean expire(UUID id) {
+        var owners = jdbc.queryForList("select owner_email from booking where id=? for update", String.class, id);
+        if (owners.isEmpty()) return false;
+        Header h = header(owners.getFirst(), id, false);
+        if (!h.state().equals("HELD") || clock.instant().isBefore(h.expiresAt())) return false;
+        lockSeats(loadItinerary(id).legs());
+        jdbc.update("update seat_allocation set active=false where booking_id=? and active", id);
+        jdbc.update("update booking set state='EXPIRED' where id=?", id);
+        events.publishEvent(new BookingEvent(id, h.owner(), "EXPIRED"));
+        return true;
+    }
+
+    @Transactional(readOnly=true)
+    public List<Booking> history(String owner, int page, int size) {
+        var ids = jdbc.queryForList("select id from booking where owner_email=? order by id limit ? offset ?",
+                UUID.class, owner, size, (long) page * size);
+        return ids.stream().map(id -> get(owner, id)).toList();
     }
 
     @Transactional(readOnly=true)

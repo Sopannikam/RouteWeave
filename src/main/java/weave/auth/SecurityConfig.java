@@ -9,6 +9,10 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.*;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import java.util.List;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -17,6 +21,7 @@ import org.springframework.security.oauth2.jwt.*;
 import org.springframework.security.web.SecurityFilterChain;
 
 @Configuration
+@EnableMethodSecurity
 public class SecurityConfig {
     @Bean PasswordEncoder passwordEncoder() { return new BCryptPasswordEncoder(); }
 
@@ -35,14 +40,22 @@ public class SecurityConfig {
         return NimbusJwtDecoder.withSecretKey(key).macAlgorithm(MacAlgorithm.HS256).build();
     }
 
+    private JwtAuthenticationConverter converter() {
+        var converter = new JwtAuthenticationConverter();
+        converter.setJwtGrantedAuthoritiesConverter(jwt -> List.of(new SimpleGrantedAuthority(
+                "ROLE_"+("ADMIN".equals(jwt.getClaimAsString("role"))?"ADMIN":"USER"))));
+        return converter;
+    }
+
     @Bean SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
         return http.csrf(c -> c.disable())
             .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(a -> a
-                .requestMatchers("/","/index.html","/app.js","/styles.css","/favicon.ico","/assets/**","/error").permitAll()
-                .requestMatchers(HttpMethod.POST,"/api/auth/register","/api/auth/login","/api/assistant").permitAll()
-                .requestMatchers(HttpMethod.GET,"/api/cities","/api/routes").permitAll()
+                .requestMatchers("/","/index.html","/app.js","/styles.css","/favicon.ico","/assets/**","/error","/swagger-ui.html","/swagger-ui/**","/v3/api-docs/**").permitAll()
+                .requestMatchers(HttpMethod.POST,"/api/auth/register","/api/auth/login","/api/auth/refresh","/api/auth/logout","/api/assistant","/api/assistant/stream").permitAll()
+                .requestMatchers(HttpMethod.GET,"/api/cities","/api/routes","/actuator/health").permitAll()
+                .requestMatchers("/actuator/**","/api/admin/**").hasRole("ADMIN")
                 .anyRequest().authenticated())
-            .oauth2ResourceServer(s -> s.jwt(j -> {})).build();
+            .oauth2ResourceServer(s -> s.jwt(j -> j.jwtAuthenticationConverter(converter()))).build();
     }
 }

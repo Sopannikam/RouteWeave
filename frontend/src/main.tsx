@@ -76,7 +76,7 @@ function App(){
       const response=await fetch('/api/assistant/stream',{method:'POST',headers:{'Content-Type':'application/json','Accept':'text/event-stream'},body:JSON.stringify({question})})
       if(!response.ok||!response.body)throw new Error('Assistant request failed ('+response.status+')')
       const reader=response.body.getReader(),decoder=new TextDecoder()
-      let buffer='',current:Reply|null=null
+      let buffer='',current:Reply={answer:'',mode:'',sources:[],routes:[]},hasResult=false
       while(true){
         const {done,value}=await reader.read()
         buffer+=decoder.decode(value,{stream:!done})
@@ -88,12 +88,12 @@ function App(){
           const data=block.split('\n').filter(line=>line.startsWith('data:')).map(line=>line.slice(5).trimStart()).join('\n')
           if(!data)continue
           const payload=JSON.parse(data)
-          if(kind==='meta'||kind==='result'){current=payload as Reply;setReply(current)}
-          else if(kind==='delta'&&current){current={...current,answer:current.answer+payload};setReply(current)}
+          if(kind==='meta'||kind==='result'){current=payload as Reply;hasResult=true;setReply(current)}
+          else if(kind==='delta'&&hasResult){current={...current,answer:current.answer+payload};setReply(current)}
         }
         if(done)break
       }
-      if(!current)throw new Error('No response received')
+      if(!hasResult)throw new Error('No response received')
     }catch(e){setAskError((e as Error).message)}finally{setAsking(false)}
   }
   const remaining=booking?.expiresAt?Math.max(0,Math.ceil((Date.parse(booking.expiresAt)-now)/1000)):0

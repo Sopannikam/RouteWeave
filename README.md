@@ -114,7 +114,7 @@ npm install
 npm run build
 ```
 
-The upgraded integration suite contains a 100-request concurrency test. The [first CI run](https://github.com/Sopannikam/RouteWeave/actions/runs/50462073948) completed the Maven and React production builds successfully, with four passing route-planner unit tests. Four database integration tests require Docker and were skipped on the runner. These tests cover competing reservations, atomic holds, expiry, booking ownership and policy-version filtering. The live AI profile has not been verified end to end. Check the [latest Actions runs](https://github.com/Sopannikam/RouteWeave/actions) for upgrade build and test status. No throughput or latency numbers are claimed without a measured run.
+The upgraded integration suite starts native PostgreSQL without Docker for its 100-request booking concurrency test; the policy integration test still requires pgvector in Docker. The [first CI run](https://github.com/Sopannikam/RouteWeave/actions/runs/50462073948) completed the Maven and React production builds successfully, with four passing route-planner unit tests. Four database integration tests require Docker and were skipped on the runner. These tests cover competing reservations, atomic holds, expiry, booking ownership and policy-version filtering. The live AI profile has not been verified end to end. Check the [latest Actions runs](https://github.com/Sopannikam/RouteWeave/actions) for upgrade build and test status. No throughput or latency numbers are claimed without a measured run.
 
 ## Project scope
 

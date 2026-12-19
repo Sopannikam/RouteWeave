@@ -17,6 +17,8 @@ import weave.ApiErrors.ErrorBody;
 @Order(-101)
 public class RateLimitFilter extends OncePerRequestFilter {
     private final ObjectMapper json;
+    @org.springframework.beans.factory.annotation.Value("${routeweave.rate-limit.booking-per-minute:30}")
+    private long bookingLimit;
     private final Map<String,Bucket> buckets = new LinkedHashMap<>(128,0.75f,true) {
         @Override protected boolean removeEldestEntry(Map.Entry<String,Bucket> eldest) {
             return size() > 10_000;
@@ -36,7 +38,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
         if ("POST".equals(request.getMethod())) {
             String group = path.startsWith("/api/auth/") ? "auth" : path.startsWith("/api/holds") ? "book"
                     : path.startsWith("/api/assistant") ? "ai" : "";
-            if (!group.isEmpty() && !bucket(group+":"+request.getRemoteAddr(),group.equals("auth")?10:30).tryConsume(1)) {
+            if (!group.isEmpty() && !bucket(group+":"+request.getRemoteAddr(),group.equals("auth")?10:group.equals("book")?bookingLimit:30).tryConsume(1)) {
                 response.setStatus(429);
                 response.setContentType("application/json");
                 response.setHeader("Retry-After","60");

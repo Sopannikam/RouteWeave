@@ -16,7 +16,7 @@ After commit, reservation events update metrics and advance the Redis cache gene
 - OpenAPI is available at /swagger-ui.html. Route search and booking history accept page and size. Error responses include a code, timestamp and correlation ID. Health is public; administrative metrics are protected with ROLE_ADMIN.
 
 ## Verification
-Run `mvn verify` with Docker available. The PostgreSQL integration suite sends 100 competing transactions against the same two-leg itinerary, checks one winner, 99 conflicts and exactly two allocations. It also checks persisted expiry, rollback on an unavailable second leg and the simulated payment ledger. These are test assertions, not published measurements until executed.
+Run `mvn verify`. Booking integration tests start native PostgreSQL without Docker and apply the actual booking migrations; the pgvector policy integration test still needs Docker. The booking suite sends 100 competing transactions against the same two-leg itinerary, checks one winner, 99 conflicts and exactly two allocations. It also checks persisted expiry, rollback on an unavailable second leg and the simulated payment ledger. These are test assertions, not published measurements until executed.
 
 Use `docker compose --profile app up --build` to start the website, PostgreSQL/pgvector and Redis. To manually inspect a representative query plan, run:
 
@@ -25,5 +25,7 @@ EXPLAIN (ANALYZE, BUFFERS)
 SELECT count(*) FROM seat_allocation
 WHERE seat_id='RW101:1' AND active AND segment_no >= 0 AND segment_no < 1;
 ```
+
+For an optional local HTTP stress test, start the app against a fresh demo database with `ROUTEWEAVE_RATE_LIMIT_BOOKING_PER_MINUTE=150`, sign in, then run `k6 run -e TOKEN=<access-jwt> scripts/concurrency.js`. Do not run it against a shared environment. This script is not a published performance result.
 
 The seed inventory is tiny; a sequential scan may be cheaper than an index. Do not infer a production performance improvement without representative data and a measured run.

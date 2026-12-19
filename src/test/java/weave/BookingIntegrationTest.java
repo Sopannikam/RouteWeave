@@ -8,24 +8,39 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.*;
-import org.testcontainers.utility.DockerImageName;
+import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.test.annotation.DirtiesContext;
 import weave.booking.BookingService;
 import weave.Planner.LegRequest;
 import static org.junit.jupiter.api.Assertions.*;
 
-@SpringBootTest(properties={"routeweave.expiry-scan-ms=3600000","routeweave.notifications.enabled=false"})
-@Testcontainers(disabledWithoutDocker=true)
+@SpringBootTest(properties={"routeweave.expiry-scan-ms=3600000","routeweave.notifications.enabled=false","spring.flyway.enabled=false"})
+@DirtiesContext(classMode=DirtiesContext.ClassMode.AFTER_CLASS)
 class BookingIntegrationTest {
-    @Container static final PostgreSQLContainer<?> POSTGRES=new PostgreSQLContainer<>(
-        DockerImageName.parse("pgvector/pgvector:pg16").asCompatibleSubstituteFor("postgres"));
+    // Native PostgreSQL runs without Docker. Apply the actual booking migrations,
+    // leaving the vector-dependent policy schema to PolicyIntegrationTest.
+    static final EmbeddedPostgres POSTGRES = startDatabase();
+
+    static EmbeddedPostgres startDatabase() {
+        try {
+            var pg=EmbeddedPostgres.builder().start();
+            var migrations=new ResourceDatabasePopulator(
+                    new ClassPathResource("db/migration/V1__booking_schema.sql"),
+                    new ClassPathResource("db/migration/V3__booking_lifecycle.sql"));
+            migrations.execute(pg.getPostgresDatabase());
+            return pg;
+        } catch (Exception e) { throw new IllegalStateException("Cannot start PostgreSQL booking tests",e); }
+    }
 
     @DynamicPropertySource static void database(DynamicPropertyRegistry properties) {
-        properties.add("spring.datasource.url",POSTGRES::getJdbcUrl);
-        properties.add("spring.datasource.username",POSTGRES::getUsername);
-        properties.add("spring.datasource.password",POSTGRES::getPassword);
+        properties.add("spring.datasource.url",() -> POSTGRES.getJdbcUrl("postgres","postgres"));
+        properties.add("spring.datasource.username",() -> "postgres");
+        properties.add("spring.datasource.password",() -> "");
     }
+
+    @AfterAll static void closeDatabase() throws Exception { POSTGRES.close(); }
 
     @Autowired BookingService bookings;
     @Autowired JdbcTemplate jdbc;

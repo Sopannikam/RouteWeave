@@ -1,0 +1,2 @@
+# The Python renderer produces the documentation video; it is not application code.
+scripts/render_demo.py linguist-documentation

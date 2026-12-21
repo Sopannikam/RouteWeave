@@ -1,21 +1,14 @@
 name: Render engineering walkthrough
 on:
   workflow_dispatch:
-  push:
-    branches: [backend-hardening]
-    paths:
-      - scripts/render_demo.py
-      - .github/workflows/demo-video.yml
 permissions:
-  contents: write
+  contents: read
 jobs:
   render:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.ref_name }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -32,11 +25,3 @@ jobs:
         with:
           name: RouteWeave-Engineering-Overview
           path: docs/RouteWeave-Engineering-Overview.mp4
-      - name: Save walkthrough to upgrade branch
-        if: github.ref_name == 'backend-hardening'
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add docs/RouteWeave-Engineering-Overview.mp4
-          git commit -m "Add narrated engineering walkthrough"
-          git push origin HEAD:backend-hardening

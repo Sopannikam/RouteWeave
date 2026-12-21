@@ -12,7 +12,7 @@ Run `mvn verify` with JDK 21. The planner tests are pure Java. Booking integrati
 | [BookingIntegrationTest](../src/test/java/weave/BookingIntegrationTest.java) | 100 concurrent service-level attempts on the same two-leg itinerary; persisted expiry and repeat confirmation; unavailable second leg rolls back the first |
 | [PolicyIntegrationTest](../src/test/java/weave/PolicyIntegrationTest.java) | Active policy-version filtering, offline keyword retrieval, no-evidence result, offline assistant HTTP and fallback SSE regression tests |
 
-The [19 December 2026 CI run](https://github.com/Sopannikam/RouteWeave/actions/runs/50504266201) passed all eight tests without skips and built the React frontend. The concurrency test asserted:
+The [21 December 2026 CI run](https://github.com/Sopannikam/RouteWeave/actions/runs/50831318757) passed all 10 tests with zero failures, errors or skips; the React production build and Docker Compose smoke test also passed. The concurrency test asserted:
 
 | Check | Observed in the test |
 | --- | ---: |
@@ -25,7 +25,7 @@ These are **service-level correctness assertions**, not a production latency or 
 
 ## Full-stack smoke test
 
-The CI workflow also starts a fresh Compose environment, builds the website and exercises the HTTP API with [scripts/smoke-test.sh](../scripts/smoke-test.sh). The script checks application health, the packaged React page, both seeded routing examples, account registration, hold and repeat confirmation, a duplicate-booking conflict, unauthenticated access rejection, offline policy retrieval and fallback SSE. Its results are visible in the workflow logs.
+The CI workflow also starts a fresh Compose environment, builds the website and exercises the HTTP API with [scripts/smoke-test.sh](../scripts/smoke-test.sh). The script checks application health, the packaged React page, both seeded routing examples, account registration, hold and repeat confirmation, a duplicate-booking conflict, unauthenticated access rejection, offline policy retrieval and fallback SSE. All five smoke-check groups passed in the [21 December workflow logs](https://github.com/Sopannikam/RouteWeave/actions/runs/50831318757/job/156879003260).
 
 To reproduce on a fresh isolated local demo database (Bash, curl and jq required):
 

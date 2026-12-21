@@ -72,7 +72,7 @@ The assistant cannot reserve seats, change fares or confirm payments. The bookin
 
 ## Test evidence
 
-The [verified CI run](https://github.com/Sopannikam/RouteWeave/actions/runs/50504266201) passed eight Java tests and the React production build, including a PostgreSQL concurrency test in which 100 transactions competed for one two-leg itinerary.
+The [21 December 2026 CI run](https://github.com/Sopannikam/RouteWeave/actions/runs/50831318757) passed all 10 Java tests, the React production build and the Docker Compose smoke test. The PostgreSQL concurrency test includes 100 transactions competing for one two-leg itinerary.
 
 | Correctness assertion | Result |
 | --- | ---: |

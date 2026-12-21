@@ -19,7 +19,7 @@ Search loads currently occupied segments into a set, then evaluates the timetabl
 4. Insert the hold, booking legs and all active elementary-segment rows in a single transaction. A unique partial index on active allocations rejects conflicting writers even if the application check is bypassed.
 5. Confirm only a live hold belonging to the authenticated passenger. Confirmation locks the booking and its seats; repeated confirmation returns the existing reservation.
 
-Hold expiry is enforced when searching, confirming and allocating; expired rows are lazily deactivated when their seats are next booked. There is no background cleanup job in this version. Payment is simulated. An actual payment integration would need webhook authentication, payment idempotency keys and recovery of ambiguous payment outcomes.
+Hold expiry is enforced when searching, confirming and allocating. Expired allocations are lazily deactivated when their seats are next booked; `BookingLifecycle` also scans overdue holds every 60 seconds by default, using a database-backed ShedLock. The scheduler locks each booking and its seats, rechecks expiry, and marks the hold EXPIRED while deactivating its allocations. A hold expires after five minutes by default and cannot be confirmed after the deadline. Confirmation creates one simulated payment ledger entry per booking. An actual payment integration would need webhook authentication, a provider-level idempotency key and recovery of ambiguous payment outcomes.
 
 ## Storage
 
@@ -29,6 +29,9 @@ erDiagram
     BOOKING ||--|{ BOOKING_LEG : contains
     BOOKING ||--|{ SEAT_ALLOCATION : reserves
     TRIP_SEAT ||--o{ SEAT_ALLOCATION : allocated_to
+    BOOKING ||--o| PAYMENT_ATTEMPT : records
+    BOOKING ||--o{ BOOKING_NOTIFICATION : emits
+    ACCOUNT ||--o{ REFRESH_TOKEN : owns
     POLICY_CHUNK {
         string id PK
         string operator_id

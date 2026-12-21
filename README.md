@@ -1,125 +1,108 @@
 # RouteWeave AI
 
-A full-stack intercity journey planner that finds available seat combinations across a route, even when there is no single seat available for the entire journey.
+[![Build and test](https://github.com/Sopannikam/RouteWeave/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Sopannikam/RouteWeave/actions/workflows/ci.yml)
 
-**[Watch the engineering walkthrough (1:54)](docs/RouteWeave-Engineering-Overview.mp4)** — Sam's journey, seat changes, bus transfers, booking reliability and the travel assistant. [Original concept video](docs/RouteWeave-Portfolio-Clean.mp4).
+Seat-aware intercity journey planning and transactional booking. RouteWeave finds a journey even when no single seat is free for the entire trip: it can combine seats on the same bus or connect two buses at an intermediate stop.
 
-## Features
+**[Engineering walkthrough (1:54)](docs/RouteWeave-Engineering-Overview.mp4)** · [API reference](docs/api.md) · [Design notes](docs/design.md) · [Tests and verification](docs/verification.md)
 
-- **Seat-aware search:** find direct journeys, combine different seats on the same bus, or transfer to another bus at an intermediate stop.
-- **Segment-level reservations:** reuse the same seat for passengers travelling on non-overlapping portions of a route.
-- **Concurrent booking:** reserve every leg in one transaction using JPA pessimistic locking and a PostgreSQL unique active-segment constraint.
-- **Passenger accounts:** JWT authentication, BCrypt password hashing and owner-scoped booking access.
-- **Reservation lifecycle:** configurable five-minute holds, scheduled expiry with ShedLock, idempotent simulated payment ledger and asynchronous in-app notifications.
-- **Reliability:** optional 45-second Redis browsing cache, request deadlines and circuit breakers around AI calls, keyword fallback and streaming assistant responses.
-- **API and security:** OpenAPI, paginated search/history, consistent validation errors, rotating hashed refresh tokens, role-based admin metrics and request rate limits.
-- **Observability:** Actuator, Micrometer/Prometheus, booking counters and correlation IDs.
-- **AI travel assistant:** interpret natural-language journey requests with Spring AI and retrieve relevant operator policy excerpts using pgvector similarity search, version filtering and source references.
+## Try the project
 
-## Journey examples
-
-**Sambhajinagar → Ahilyanagar → Pune**
-
-Sam wants to travel to Pune, but RW101 is fully booked after Ahilyanagar. RouteWeave finds an available seat on RW101 for the first segment and connects it with RW202, departing Ahilyanagar 30 minutes later.
-
-**Pune → Sambhajinagar → Nagpur**
-
-Two different seats are available on separate portions of the same bus. RouteWeave suggests changing seats at Sambhajinagar instead of transferring to another vehicle.
-
-Both scenarios are included in the sample inventory. See the [product walkthrough](docs/demo.md).
-
-## Technology stack
-
-| Layer | Technologies |
-| --- | --- |
-| Backend | Java 21, Spring Boot 3.5, Spring MVC, REST APIs |
-| Persistence | PostgreSQL 16, Spring Data JPA, Hibernate, Flyway, Redis |
-| Security | Spring Security, JWT, BCrypt, Bucket4j |
-| AI and RAG | Spring AI, OpenAI, embeddings, pgvector, Resilience4j |
-| Frontend | React, TypeScript, Vite |
-| Testing | JUnit 5, Testcontainers |
-| Build and deployment | Maven, Docker, Docker Compose, GitHub Actions, ShedLock, Actuator, Micrometer |
-
-## Architecture
-
-```mermaid
-flowchart LR
-    W[React web app] --> C[REST controllers]
-    C --> P[Journey planner]
-    C --> B[Booking service]
-    B --> D[(PostgreSQL)]
-    C --> A[Travel assistant]
-    A --> P
-    A --> D
-    A -. optional .-> M[Spring AI models]
-```
-
-The route planner calculates availability using half-open stop intervals. Redis is an optional browsing cache and never decides whether a booking may proceed. The booking service verifies seat availability again inside a database transaction before creating a hold. The AI assistant has read-only access to route search and policy retrieval; booking decisions and fare calculations remain deterministic.
-
-See the [backend reliability update](docs/upgrade-notes.md) for expiry, caching, security, and known limitations. See [design notes](docs/design.md) for the reservation model, transaction boundaries, database schema and AI architecture. The [API reference](docs/api.md) includes request and response examples.
-
-## Running locally
-
-With Docker installed:
+With Docker and Docker Compose installed:
 
 ```sh
 docker compose --profile app up --build
 ```
 
-Open http://127.0.0.1:8080. Search either sample journey, register a passenger account, reserve the selected itinerary and confirm the simulated booking.
+Open [http://127.0.0.1:8080](http://127.0.0.1:8080) to use the React app. Interactive [Swagger UI](http://127.0.0.1:8080/swagger-ui.html) and [application health](http://127.0.0.1:8080/actuator/health) are also available. No AI API key is required for booking or the local policy-search fallback.
 
-To run the backend and frontend separately, use Java 21, Maven and Node.js:
+On a fresh database, try these seeded journeys:
 
-```sh
-docker compose up -d postgres redis
-mvn spring-boot:run
+| Journey | Available option |
+| --- | --- |
+| Sambhajinagar → Ahilyanagar → Pune | RW101 to Ahilyanagar, then RW202 to Pune. The onward bus leaves 30 minutes after the first arrives. |
+| Pune → Sambhajinagar → Nagpur | RW303, changing seats at Sambhajinagar without changing buses. |
+
+Create a demo passenger account, hold a suggested itinerary, then confirm the simulated payment before the hold expires. See the [walkthrough](docs/demo.md) for the scenarios.
+
+For separate Java and React development, environment variables and enabling the AI profile, see [local setup and configuration](docs/local-setup.md).
+
+## Backend design
+
+- **Segment-level inventory:** store one allocation per elementary travel segment, so non-overlapping journeys can reuse a seat. Search returns direct journeys, one seat change or one transfer.
+- **Atomic reservations:** lock the selected seats in sorted order with JPA pessimistic locking, recheck availability, then write every leg in a PostgreSQL transaction. A unique partial index prevents overlapping active allocations.
+- **Booking lifecycle:** configurable five-minute holds, scheduled expiry with ShedLock, a single simulated payment ledger entry per booking, and asynchronous in-app notifications.
+- **Read-heavy search:** optional 45-second Redis cache. Inventory changes invalidate the cache; booking never relies on cached availability.
+- **API security and operations:** JWT access tokens, hashed rotating refresh tokens, BCrypt, role checks, rate limits, validation, OpenAPI, request correlation IDs and Actuator/Micrometer metrics.
+
+```mermaid
+flowchart LR
+    W[React client] --> C[REST controllers]
+    C --> S[Search and cache]
+    S --> P[Journey planner]
+    S -. optional .-> R[(Redis)]
+    C --> B[Booking service]
+    S --> B
+    B --> D[(PostgreSQL)]
+    E[Expiry scheduler] --> B
+    C --> A[Read-only travel assistant]
+    A --> B
+    A --> D
+    A -. optional .-> M[Spring AI]
 ```
 
-In a second terminal:
-
-```sh
-cd frontend
-npm install
-npm run dev
-```
-
-Open http://127.0.0.1:5173.
+[Design notes](docs/design.md) explain the interval model, database constraints and transaction boundaries. [Reliability notes](docs/upgrade-notes.md) cover security, cache behavior, expiration, failure handling and limitations.
 
 ## AI travel assistant
 
-The assistant uses retrieval-augmented generation to answer questions against a versioned corpus of sample operator policies. Policy excerpts are available without an API key. Enable vector retrieval and generated answers by supplying an OpenAI API key locally and activating the `ai` profile.
+Ask, for example, “Can I take luggage from Sambhajinagar to Pune?” The assistant combines deterministic route search with version-filtered policy excerpts. When the optional AI profile is enabled, Spring AI uses pgvector embeddings to retrieve relevant excerpts and streams an answer with source references. Resilience4j timeouts and circuit breakers provide a keyword-retrieval fallback.
 
-PowerShell:
+The assistant cannot reserve seats, change fares or confirm payments. The booking service, not the LLM, determines availability and prices. Policy text is fictional and stored in the [sample policy corpus](docs/policies/sample-operator-policy.md).
 
-```powershell
-$env:OPENAI_API_KEY = "your-key"
-mvn spring-boot:run '-Dspring-boot.run.profiles=ai'
+## Technology stack
+
+| Area | Technologies |
+| --- | --- |
+| Backend | Java 21, Spring Boot 3.5, Spring MVC, REST APIs |
+| Database and cache | PostgreSQL 16, Spring Data JPA, Hibernate, Flyway, Redis |
+| Security | Spring Security, JWT, BCrypt, Bucket4j |
+| AI and retrieval | Spring AI, OpenAI, pgvector, Resilience4j |
+| Frontend | React, TypeScript, Vite |
+| Testing and operations | JUnit 5, Testcontainers, embedded PostgreSQL, Maven, Docker Compose, GitHub Actions, ShedLock, Actuator, Micrometer |
+
+## Test evidence
+
+The [verified CI run](https://github.com/Sopannikam/RouteWeave/actions/runs/50504266201) passed eight Java tests and the React production build, including a PostgreSQL concurrency test in which 100 transactions competed for one two-leg itinerary.
+
+| Correctness assertion | Result |
+| --- | ---: |
+| Competing transactions | 100 |
+| Successful holds | 1 |
+| Conflicts | 99 |
+| Active allocations for the winning hold | 2 |
+
+The suite also covers transfer selection, same-bus seat changes, expired holds, rollback, repeated simulated payment confirmation, policy-version filtering and offline assistant fallback. The CI workflow builds the packaged Docker application and exercises its HTTP endpoints with a smoke script.
+
+Run the Java tests with `mvn verify`; Docker is needed for the pgvector policy integration test. See [verification](docs/verification.md) for test commands, CI evidence and the optional, unmeasured k6 stress scenario. These results are correctness checks, not production throughput benchmarks.
+
+## Repository layout
+
+```text
+src/main/java/weave/
+  auth/       account and token management
+  booking/    inventory, transactions, expiry and notifications
+  ai/         policy retrieval and streamed assistant
+  infra/      API, scheduler and request infrastructure
+src/main/resources/db/migration/  PostgreSQL schema and demo inventory
+src/test/java/weave/              planner and integration tests
+frontend/                         React and TypeScript client
+docs/                             design, API, configuration and videos
+scripts/                          HTTP test and documentation tooling
+.github/workflows/                CI and optional video rendering
 ```
 
-Bash:
+The [original concept video](docs/RouteWeave-Portfolio-Clean.mp4) and engineering walkthrough are documentation assets, not recordings of a live transport operator. The optional Python script only renders the engineering walkthrough.
 
-```bash
-export OPENAI_API_KEY="your-key"
-mvn spring-boot:run -Dspring-boot.run.profiles=ai
-```
+## Scope
 
-Example: “Can I take luggage from Sambhajinagar to Pune?” The assistant returns matching journeys and relevant policy references, alongside a generated explanation when the AI profile is enabled.
-
-## Testing and verification
-
-```sh
-mvn verify
-cd frontend
-npm install
-npm run build
-```
-
-The [verified CI run](https://github.com/Sopannikam/RouteWeave/actions/runs/50504266201) passed both the Maven and React production builds. All eight JUnit tests passed without skips: four planner tests, three native PostgreSQL booking integration tests and one pgvector policy integration test.
-
-In the booking concurrency test, 100 virtual-thread tasks compete for the same two-leg itinerary. The assertions passed: **one successful hold, 99 conflicts and exactly two active allocations** (one per leg). The suite also verifies persisted expiration, atomic rollback and repeat confirmation of the simulated payment ledger. This is a service-level concurrency test, not an HTTP throughput benchmark.
-
-The Redis cache, live AI provider and k6 HTTP stress script have not been benchmarked end to end. The policy integration test verifies keyword fallback and version filtering without an API key. See [upgrade notes](docs/upgrade-notes.md) for limitations and reproducible commands.
-
-## Project scope
-
-RouteWeave is a self-contained portfolio implementation using fictional intercity timetables, sample operator policies and simulated payments. The journey engine supports direct travel and up to one seat change or bus transfer. It does not connect to real transport operators or sell actual tickets.
+RouteWeave is a self-contained portfolio implementation. Timetables, operator policies and payments are simulated. The planner uses a fixed same-day timetable and supports at most one seat or bus change; there is no integration with real operators, payment providers or live ticket sales. Redis and live AI performance have not been benchmarked, and the optional k6 HTTP stress scenario is not a published result.

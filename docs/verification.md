@@ -10,7 +10,7 @@ Run `mvn verify` with JDK 21. The planner tests are pure Java. Booking integrati
 | --- | --- |
 | [PlannerTest](../src/test/java/weave/PlannerTest.java) | Bus transfer when downstream seats are full; same-bus seat change; non-overlapping endpoints; direct journey and invalid-input checks |
 | [BookingIntegrationTest](../src/test/java/weave/BookingIntegrationTest.java) | 100 concurrent service-level attempts on the same two-leg itinerary; persisted expiry and repeat confirmation; unavailable second leg rolls back the first |
-| [PolicyIntegrationTest](../src/test/java/weave/PolicyIntegrationTest.java) | Active policy-version filtering, offline keyword retrieval, and no-evidence result |
+| [PolicyIntegrationTest](../src/test/java/weave/PolicyIntegrationTest.java) | Active policy-version filtering, offline keyword retrieval, no-evidence result, offline assistant HTTP and fallback SSE regression tests |
 
 The [19 December 2026 CI run](https://github.com/Sopannikam/RouteWeave/actions/runs/50504266201) passed all eight tests without skips and built the React frontend. The concurrency test asserted:
 
@@ -25,7 +25,7 @@ These are **service-level correctness assertions**, not a production latency or 
 
 ## Full-stack smoke test
 
-The CI workflow also starts a fresh Compose environment, builds the website and exercises the HTTP API with [scripts/smoke-test.sh](../scripts/smoke-test.sh). The script checks application health, the packaged React page, both seeded routing examples, account registration, hold and repeat confirmation, a duplicate-booking conflict, unauthenticated access rejection, and offline policy retrieval. Its results are visible in the workflow logs.
+The CI workflow also starts a fresh Compose environment, builds the website and exercises the HTTP API with [scripts/smoke-test.sh](../scripts/smoke-test.sh). The script checks application health, the packaged React page, both seeded routing examples, account registration, hold and repeat confirmation, a duplicate-booking conflict, unauthenticated access rejection, offline policy retrieval and fallback SSE. Its results are visible in the workflow logs.
 
 To reproduce on a fresh isolated local demo database (Bash, curl and jq required):
 

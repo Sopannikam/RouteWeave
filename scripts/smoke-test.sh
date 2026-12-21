@@ -43,3 +43,7 @@ echo "PASS: auth, atomic hold, repeat confirmation, ownership access and conflic
 
 curl -fsS -H "Content-Type: application/json" --data '{"question":"luggage allowance"}' "$base/api/assistant" | jq -e '.mode == "KEYWORD_EXCERPTS" and any(.sources[]; .version == "2026-01" and (.content | contains("15 kg")))' >/dev/null
 echo "PASS: offline assistant with current sample policy source"
+stream=$(curl -fsS --max-time 15 -H "Content-Type: application/json" -H "Accept: text/event-stream" --data '{"question":"luggage allowance"}' "$base/api/assistant/stream")
+grep -Eq '^event:[[:space:]]*result' <<<"$stream"
+grep -Fq "KEYWORD_EXCERPTS" <<<"$stream"
+echo "PASS: offline SSE fallback event"

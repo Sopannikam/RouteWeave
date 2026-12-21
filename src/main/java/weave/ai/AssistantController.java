@@ -9,6 +9,8 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.BeansException;
+import org.slf4j.LoggerFactory;
 import org.springframework.web.bind.annotation.*;
 import weave.Planner;
 import weave.Planner.Itinerary;
@@ -42,7 +44,7 @@ public class AssistantController {
 
     private Prepared prepare(Question request) {
         String question=request.question();
-        ChatClient.Builder builder=chats.getIfAvailable();
+        ChatClient.Builder builder=availableChatBuilder();
         Intent intent=extract(question,builder);
         List<Itinerary> routes=intent==null ? List.of() : bookings.search(intent.from(),intent.to());
         var evidence=policies.retrieve(question);
@@ -55,6 +57,15 @@ public class AssistantController {
         var fallback=new Reply(answer,evidence.vectorSearch()?"VECTOR_EXCERPTS":"KEYWORD_EXCERPTS",evidence.sources(),routes);
         return new Prepared(question,builder,fallback,routeSummary,
                 builder!=null && evidence.vectorSearch() && !evidence.sources().isEmpty());
+    }
+
+    private ChatClient.Builder availableChatBuilder() {
+        try {
+            return chats.getIfAvailable();
+        } catch (BeansException e) {
+            LoggerFactory.getLogger(getClass()).warn("Chat client unavailable; using local policy retrieval");
+            return null;
+        }
     }
 
     private ChatClient.ChatClientRequestSpec prompt(Prepared p) {

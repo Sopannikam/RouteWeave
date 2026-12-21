@@ -81,7 +81,7 @@ The [verified CI run](https://github.com/Sopannikam/RouteWeave/actions/runs/5050
 | Conflicts | 99 |
 | Active allocations for the winning hold | 2 |
 
-Additional tests cover transfer selection, same-bus seat changes, expired holds, rollback, repeated simulated payment confirmation and policy-version filtering. The CI workflow builds the packaged Docker application and exercises its HTTP endpoints with a smoke script.
+The suite also covers transfer selection, same-bus seat changes, expired holds, rollback, repeated simulated payment confirmation, policy-version filtering and offline assistant fallback. The CI workflow builds the packaged Docker application and exercises its HTTP endpoints with a smoke script.
 
 Run the Java tests with `mvn verify`; Docker is needed for the pgvector policy integration test. See [verification](docs/verification.md) for test commands, CI evidence and the optional, unmeasured k6 stress scenario. These results are correctness checks, not production throughput benchmarks.
 

@@ -22,9 +22,9 @@ public class PolicyRetriever {
     }
 
     public Evidence retrieve(String question) {
-        EmbeddingModel model=models.getIfAvailable();
-        if (model != null) {
-            try {
+        try {
+            EmbeddingModel model=models.getIfAvailable();
+            if (model != null) {
                 return calls.embedding(() -> {
                 indexMissing(model);
                 String vector=vector(model.embed(question));
@@ -37,9 +37,9 @@ public class PolicyRetriever {
                             rs.getString(4),rs.getString(5)),OPERATOR,VERSION,vector,vector);
                 return new Evidence(sources,true);
                 });
-            } catch (RuntimeException e) {
-                // A provider failure must not stop deterministic route search.
             }
+        } catch (RuntimeException e) {
+            // Provider creation or inference failure must not stop deterministic route search.
         }
         return new Evidence(keywordSearch(question),false);
     }

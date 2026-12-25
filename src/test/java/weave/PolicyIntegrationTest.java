@@ -97,7 +97,8 @@ class PolicyIntegrationTest {
         org.mockito.Mockito.when(model.embed(org.mockito.ArgumentMatchers.anyString())).thenAnswer(a->{
             var vec=new float[1536];
             String query=a.getArgument(0);
-            if(query.toLowerCase(java.util.Locale.ROOT).contains("luggage")) vec[0]=1; else vec[1]=1;
+            String normalized=query.toLowerCase(java.util.Locale.ROOT);
+            if(normalized.contains("luggage") || normalized.contains("cabin bag")) vec[0]=1; else vec[1]=1;
             return vec;
         });
         @SuppressWarnings("unchecked")
@@ -106,6 +107,11 @@ class PolicyIntegrationTest {
         org.mockito.Mockito.when(models.getIfAvailable()).thenReturn(model);
         var calls=new weave.ai.AiCalls(2);
         try {
+            // Give the old policy an equally relevant vector to prove the version guard, not just null filtering.
+            float[] historical=new float[1536];historical[0]=1;
+            String vector=java.util.stream.IntStream.range(0,historical.length)
+                    .mapToObj(i->Float.toString(historical[i])).collect(java.util.stream.Collectors.joining(",","[","]"));
+            jdbc.update("update policy_chunk set embedding=cast(? as vector) where id='rw-2025-01'",vector);
             var vectorRetriever=new PolicyRetriever(jdbc,models,calls);
             var result=vectorRetriever.retrieve("luggage");
             assertTrue(result.vectorSearch());

@@ -7,6 +7,8 @@ type Journey = {type:'DIRECT'|'SEAT_CHANGE'|'TRANSFER'; legs:Leg[]; fare:number;
 type Booking = {id:string; state:'HELD'|'CONFIRMED'|'EXPIRED'; expiresAt:string|null; itinerary:Journey}
 type Auth = {token:string; email:string; expiresAt:string; refreshToken:string}
 type Source = {id:string; operator:string; version:string; section:string; content:string; documentId?:string; page?:number}
+type PolicyJob = {id:string;filename:string;state:'QUEUED'|'RUNNING'|'READY'|'FAILED';attempts:number;chunks:number;error:string|null}
+function accountRole(token:string):string {try {return JSON.parse(atob(token.split('.')[1].replace(/-/g,'+').replace(/_/g,'/'))).role||'USER'}catch{return 'USER'}}
 type Reply = {answer:string; mode:string; sources:Source[]; routes:Journey[]}
 const money=(n:number)=> new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:0}).format(n)
 const time=(value:string)=>value.slice(0,5)
@@ -46,6 +48,7 @@ function App(){
   const [reply,setReply]=useState<Reply|null>(null),[asking,setAsking]=useState(false),[askError,setAskError]=useState('')
   const activeStream=useRef<AbortController|null>(null)
   const holdKey=useRef<{signature:string,key:string}|null>(null)
+  const [policyFile,setPolicyFile]=useState<File|null>(null),[policyJob,setPolicyJob]=useState<PolicyJob|null>(null),[policyError,setPolicyError]=useState(''),[uploading,setUploading]=useState(false)
   const [ticket,setTicket]=useState<{bookingId:string,issuedAt:string}|null>(null)
   useEffect(()=>{api<string[]>('/cities').then(setCities).catch(e=>setError(e.message))},[])
   useEffect(()=>{const timer=window.setInterval(()=>setNow(Date.now()),1000);return ()=>window.clearInterval(timer)},[])
@@ -106,10 +109,24 @@ function App(){
     if(!auth||!booking)return
     try{const session=await fresh(auth);setTicket(await api<{bookingId:string,issuedAt:string}>('/bookings/'+booking.id+'/ticket',undefined,session.token));setError('')}catch(e){setError((e as Error).message)}
   }
+  async function uploadPolicy(){
+    if(!auth||!policyFile)return
+    setUploading(true);setPolicyError('')
+    try{
+      const session=await fresh(auth),form=new FormData();form.append('file',policyFile)
+      const res=await fetch('/api/operator/documents',{method:'POST',headers:{Authorization:'Bearer '+session.token},body:form})
+      if(!res.ok)throw new Error('Upload failed ('+res.status+')')
+      setPolicyJob(await res.json() as PolicyJob)
+    }catch(e){setPolicyError((e as Error).message)}finally{setUploading(false)}
+  }
+  async function checkPolicy(){
+    if(!auth||!policyJob)return
+    try{const session=await fresh(auth);setPolicyJob(await api<PolicyJob>('/operator/documents/'+policyJob.id,undefined,session.token));setPolicyError('')}catch(e){setPolicyError((e as Error).message)}
+  }
   const remaining=booking?.expiresAt?Math.max(0,Math.ceil((Date.parse(booking.expiresAt)-now)/1000)):0
   const liveHold=booking?.state==='HELD'&&remaining>0
   return <main>
-    <nav><a href="/" className="brand"><span className="mark">↝</span> RouteWeave</a><span className="nav-note">Sample intercity network</span>{auth&&<button className="secondary" onClick={()=>{activeStream.current?.abort();setAuth(null);setBooking(null);setPending(null);setTicket(null);setReply(null);holdKey.current=null}}>Sign out</button>}</nav>
+    <nav><a href="/" className="brand"><span className="mark">↝</span> RouteWeave</a><span className="nav-note">Sample intercity network</span>{auth&&<button className="secondary" onClick={()=>{activeStream.current?.abort();setAuth(null);setBooking(null);setPending(null);setTicket(null);setReply(null);setPolicyJob(null);setPolicyFile(null);setPolicyError('');holdKey.current=null}}>Sign out</button>}</nav>
     <div className="hero"><div><p className="eyebrow">Seat-aware travel planning</p><h1>Find a seat<br/>all the way.</h1><p>When a bus has no single seat for your entire trip, connect the available segments without losing your journey.</p></div><div className="hero-route"><span>Pune</span><i/><span>Sambhajinagar</span><i/><span>Nagpur</span></div></div>
     <form className="search" onSubmit={e=>{e.preventDefault();void search()}}>
       <label>From<select value={from} onChange={e=>setFrom(e.target.value)}>{cities.map(c=><option key={c}>{c}</option>)}</select></label>
@@ -133,6 +150,12 @@ function App(){
       {booking&&<section className="panel booking"><h2>{booking.state==='CONFIRMED'?'Booking confirmed':liveHold?'Seats held':'Hold expired'}</h2><p>{booking.itinerary.legs.map(l=>l.bus+' / seat '+l.seat).join(' → ')}</p><strong>{money(booking.itinerary.fare)}</strong>
         {liveHold&&<><p className="timer">{Math.floor(remaining/60)}:{String(remaining%60).padStart(2,'0')} remaining</p><button className="primary" disabled={busy} onClick={()=>void confirm()}>Simulate payment &amp; confirm</button></>}
         <small>Reference: {booking.id}</small>{booking.state==='CONFIRMED'&&<><button className="secondary" onClick={()=>void fetchTicket()}>Get generated ticket</button>{ticket&&<p>Ticket issued: {new Date(ticket.issuedAt).toLocaleString()}</p>}</>}
+      </section>}
+      {auth&&['OPERATOR','ADMIN'].includes(accountRole(auth.token))&&<section className="panel"><h2>Operator policies</h2><p className="muted">Upload public fictional travel policies only. PDF or text, up to 2 MB.</p>
+      <label>Policy document<input type="file" accept=".pdf,.txt,application/pdf,text/plain" onChange={e=>setPolicyFile(e.target.files?.[0]||null)}/></label>
+      <button className="primary" disabled={!policyFile||uploading} onClick={()=>void uploadPolicy()}>{uploading?'Submitting…':'Queue policy'}</button>
+      {policyError&&<p role="alert" className="error">{policyError}</p>}
+      {policyJob&&<div aria-live="polite"><p>{policyJob.filename}: <strong>{policyJob.state}</strong></p><small>{policyJob.chunks} chunks · {policyJob.attempts} attempts</small>{policyJob.error&&<p>{policyJob.error}</p>}<button className="secondary" onClick={()=>void checkPolicy()}>Refresh status</button></div>}
       </section>}
       <section className="panel assistant"><h2>Travel assistant</h2><p className="muted">Ask about a journey or the sample operator's luggage and transfer policies.</p><textarea maxLength={500} rows={4} value={question} onChange={e=>setQuestion(e.target.value)}/><button className="primary" disabled={asking||!question.trim()} onClick={()=>void ask()}>{asking?'Looking up policies…':'Ask'}</button>
         {asking&&<button className="secondary" onClick={()=>activeStream.current?.abort()}>Stop response</button>}

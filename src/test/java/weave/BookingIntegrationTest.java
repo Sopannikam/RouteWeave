@@ -134,4 +134,53 @@ class BookingIntegrationTest {
         }
         assertEquals(1,jdbc.queryForObject("select count(*) from booking_request where request_key='same'",Integer.class));
     }
+
+    @Test void distributedLimiterSharesQuotaAcrossInstances() throws Exception {
+        var mapper=new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules();
+        var a=new weave.infra.RateLimitFilter(mapper,jdbc);
+        var b=new weave.infra.RateLimitFilter(mapper,jdbc);
+        for(var f:List.of(a,b)) {
+            org.springframework.test.util.ReflectionTestUtils.setField(f,"distributed",true);
+            org.springframework.test.util.ReflectionTestUtils.setField(f,"bookingLimit",2L);
+        }
+        String addr="192.0.2.99";
+        jdbc.update("delete from request_rate_window where bucket_key=?","book:"+addr);
+        for(int i=0;i<3;i++) {
+            var request=new org.springframework.mock.web.MockHttpServletRequest("POST","/api/holds");
+            request.setServletPath("/api/holds");request.setRemoteAddr(addr);
+            var response=new org.springframework.mock.web.MockHttpServletResponse();
+            (i==0?a:b).doFilter(request,response,new org.springframework.mock.web.MockFilterChain());
+            assertEquals(i<2?200:429,response.getStatus());
+        }
+    }
+
+    @Test void confirmationAndExpiryCannotBothWin() throws Exception {
+        var booking=bookings.hold("owner@test.invalid",TRANSFER);
+        jdbc.update("update booking set expires_at=now()-interval '1 second' where id=?",booking.id());
+        try(var executor=Executors.newVirtualThreadPerTaskExecutor()) {
+            var confirm=executor.submit(()->{try {bookings.confirm("owner@test.invalid",booking.id());return true;}catch(BookingService.Conflict ex){return false;}});
+            var expire=executor.submit(()->bookings.expire(booking.id()));
+            assertFalse(confirm.get(10,TimeUnit.SECONDS));
+            assertTrue(expire.get(10,TimeUnit.SECONDS));
+        }
+        assertEquals(0,jdbc.queryForObject("select count(*) from seat_allocation where active and booking_id=?",Integer.class,booking.id()));
+        assertEquals(0,jdbc.queryForObject("select count(*) from payment_attempt where booking_id=?",Integer.class,booking.id()));
+    }
+
+    @Test void failedOutboxDeliveryRollsBackAndRetries() {
+        var b=bookings.hold("one@test.invalid",TRANSFER);
+        bookings.confirm("one@test.invalid",b.id());
+        // Force the internal effect to fail, then restore the schema before retry.
+        jdbc.execute("alter table booking_ticket add constraint test_reject_ticket check (false) not valid");
+        try {
+            assertTrue(outbox.deliverOne());
+            assertEquals(1,jdbc.queryForObject("select attempts from booking_outbox where booking_id=?",Integer.class,b.id()));
+            assertEquals(0,jdbc.queryForObject("select count(*) from booking_notification where booking_id=?",Integer.class,b.id()));
+            assertEquals(0,jdbc.queryForObject("select count(*) from booking_ticket where booking_id=?",Integer.class,b.id()));
+        } finally { jdbc.execute("alter table booking_ticket drop constraint test_reject_ticket"); }
+        jdbc.update("update booking_outbox set next_attempt_at=now()-interval '1 second' where booking_id=?",b.id());
+        assertTrue(outbox.deliverOne());
+        assertEquals(b.id(),bookings.ticket("one@test.invalid",b.id()).bookingId());
+        assertFalse(outbox.deliverOne());
+    }
 }

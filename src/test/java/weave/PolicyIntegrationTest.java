@@ -18,7 +18,7 @@ import org.testcontainers.utility.DockerImageName;
 import weave.ai.PolicyRetriever;
 import static org.junit.jupiter.api.Assertions.*;
 
-@SpringBootTest
+@SpringBootTest(properties={"routeweave.documents.enabled=false","routeweave.notifications.enabled=false"})
 @AutoConfigureMockMvc
 @Testcontainers(disabledWithoutDocker=true)
 class PolicyIntegrationTest {
@@ -32,6 +32,8 @@ class PolicyIntegrationTest {
     @Autowired PolicyRetriever retriever;
     @Autowired MockMvc mvc;
     @Autowired AssistantController assistant;
+    @Autowired weave.ai.PolicyDocuments documents;
+    @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     @Test void activeVersionOnlyAndNoApiKeyFallback() {
         var evidence=retriever.retrieve("luggage allowance");
@@ -51,11 +53,39 @@ class PolicyIntegrationTest {
     }
 
     @Test void offlineAssistantStreamReturnsFallbackEvent() {
-        var events=assistant.stream(new AssistantController.Question("luggage allowance"))
+        var events=assistant.stream(new AssistantController.Question("luggage allowance"),null)
                 .collectList().block(Duration.ofSeconds(5));
         assertNotNull(events);
         assertEquals(1,events.size());
         assertEquals("result",events.getFirst().event());
         assertTrue(events.getFirst().data().contains("KEYWORD_EXCERPTS"));
+    }
+
+    @Test void operatorUploadAndDocumentRetrievalAreAuthorizedAndDurable() throws Exception {
+        String owner="operator@test.invalid";
+        jdbc.update("insert into account(email,password_hash,role) values(?,?,'OPERATOR') on conflict do nothing",owner,"unused");
+        var file=new org.springframework.mock.web.MockMultipartFile("file","demo.txt","text/plain",
+                "Bicycle carriage requires a separate permit.".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        var upload=org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart("/api/operator/documents").file(file);
+        mvc.perform(upload).andExpect(status().isUnauthorized());
+        var passenger=org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt()
+                .jwt(j->j.subject("passenger@test.invalid"))
+                .authorities(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_USER"));
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart("/api/operator/documents").file(file).with(passenger))
+                .andExpect(status().isForbidden());
+        var operator=org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt()
+                .jwt(j->j.subject(owner))
+                .authorities(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_OPERATOR"));
+        String result=mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart("/api/operator/documents").file(file).with(operator))
+                .andExpect(status().isAccepted()).andExpect(jsonPath("$.state").value("QUEUED"))
+                .andReturn().getResponse().getContentAsString();
+        var id=java.util.UUID.fromString(new com.fasterxml.jackson.databind.ObjectMapper().readTree(result).get("id").asText());
+        assertTrue(documents.processOne());
+        assertEquals("READY",documents.status(owner,id).state());
+        assertThrows(java.util.NoSuchElementException.class,()->documents.status("other@test.invalid",id));
+        assertTrue(retriever.retrieve("bicycle permit").sources().stream().anyMatch(x->id.toString().equals(x.documentId()) && x.page()==1));
+        assertFalse(documents.processOne());
+        jdbc.update("delete from policy_chunk where document_id=?",id);
+        jdbc.update("delete from policy_document where id=?",id);
     }
 }

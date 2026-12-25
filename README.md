@@ -106,3 +106,14 @@ The [original concept video](docs/RouteWeave-Portfolio-Clean.mp4) and engineerin
 ## Scope
 
 RouteWeave is a self-contained portfolio implementation. Timetables, operator policies and payments are simulated. The planner uses a fixed same-day timetable and supports at most one seat or bus change; there is no integration with real operators, payment providers or live ticket sales. Redis and live AI performance have not been benchmarked, and the optional k6 HTTP stress scenario is not a published result.
+
+## Backend and AI-native upgrade
+
+The upgrade branch adds retry-safe booking holds (optional `Idempotency-Key`), a transactional PostgreSQL outbox for durable in-app notifications and ticket records, and an operator-authorized asynchronous PDF/text ingestion workflow. It retains the seed routes, booking contract, local AI fallback, and simulated payment scope.
+
+- **Operator documents:** authorize an existing account with role `OPERATOR` or `ADMIN`; submit public fictional travel policy PDF/text to `POST /api/operator/documents` (multipart field `file`), then poll `GET /api/operator/documents/{id}`. Documents are limited to 2 MB, 50 PDF pages and 40 chunks. Only publish public policy material: the current demo has one shared operator corpus. Keyword retrieval works without an AI provider; the AI profile embeds chunks with page citations. No OCR.
+- **Read-only AI tools:** route search, fare calculation, policy evidence, caller-owned booking status and optional weather. Tools never write reservations or payments; the booking engine remains authoritative. Use the `ai` profile and an API key to enable model calls.
+- **Weather:** optional `WEATHER_ENABLED=true` uses Open-Meteo for the four fixed cities. Timeouts and offline fallback keep weather separate from booking correctness. See [provider docs](https://open-meteo.com/en/docs).
+- **Production profile:** explicitly configure DB credentials and a strong shared JWT key, enable distributed database rate limits, use trusted TLS termination, and configure host/network access as needed. No actual deployment is included.
+
+See [upgrade design and verification](docs/backend-ai-upgrade.md) for endpoints, job lifecycle, test coverage and known limits.

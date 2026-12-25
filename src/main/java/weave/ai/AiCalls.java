@@ -15,6 +15,7 @@ import reactor.core.publisher.SignalType;
 public class AiCalls {
     private final ExecutorService workers = new ThreadPoolExecutor(4,4,0,TimeUnit.SECONDS,
             new ArrayBlockingQueue<>(8),new ThreadPoolExecutor.AbortPolicy());
+    private final Semaphore streamSlots=new Semaphore(4);
     private final CircuitBreaker chat = breaker("llm");
     private final CircuitBreaker embeddings = breaker("embeddings");
     private final TimeLimiter deadline;
@@ -44,12 +45,13 @@ public class AiCalls {
 
     public Flux<String> stream(Supplier<Flux<String>> provider) {
         return Flux.defer(() -> {
-            if (!chat.tryAcquirePermission()) return Flux.error(new IllegalStateException("AI provider unavailable"));
+            if(!streamSlots.tryAcquire()) return Flux.error(new IllegalStateException("AI streaming capacity exhausted"));
+            if (!chat.tryAcquirePermission()) { streamSlots.release(); return Flux.error(new IllegalStateException("AI provider unavailable")); }
             long start=System.nanoTime();
             return Flux.defer(provider).timeout(timeout)
                 .doOnComplete(() -> chat.onSuccess(System.nanoTime()-start,TimeUnit.NANOSECONDS))
                 .doOnError(e -> chat.onError(System.nanoTime()-start,TimeUnit.NANOSECONDS,e))
-                .doFinally(signal -> { if(signal==SignalType.CANCEL) chat.releasePermission(); });
+                .doFinally(signal -> { streamSlots.release(); if(signal==SignalType.CANCEL) chat.releasePermission(); });
         });
     }
 

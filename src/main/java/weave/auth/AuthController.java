@@ -26,6 +26,7 @@ public class AuthController {
     public record Token(String token,String email,Instant expiresAt,String refreshToken) {}
     public record Refresh(@NotBlank @Size(max=200) String refreshToken) {}
 
+    private static final org.slf4j.Logger AUDIT=org.slf4j.LoggerFactory.getLogger("weave.auth.audit");
     private final AccountRepository accounts;
     private final PasswordEncoder encoder;
     private final JwtEncoder jwt;
@@ -57,7 +58,8 @@ public class AuthController {
         var account=accounts.findById(normalize(input.email()));
         if (account.isEmpty() || input.password().getBytes(StandardCharsets.UTF_8).length>72
                 || !encoder.matches(input.password(),account.get().getPasswordHash()))
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Invalid credentials");
+            { AUDIT.info("login outcome=DENIED"); throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Invalid credentials"); }
+        AUDIT.info("login outcome=SUCCESS");
         return token(account.get().getEmail());
     }
 
@@ -66,7 +68,8 @@ public class AuthController {
     public Token refresh(@Valid @RequestBody Refresh input) {
         var owners=jdbc.queryForList("delete from refresh_token where token_hash=? and expires_at > ? returning owner_email",
                 String.class,hash(input.refreshToken()),Timestamp.from(clock.instant()));
-        if (owners.isEmpty()) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Invalid refresh token");
+        if (owners.isEmpty()) { AUDIT.info("refresh outcome=DENIED"); throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Invalid refresh token"); }
+        AUDIT.info("refresh outcome=SUCCESS");
         return token(owners.getFirst());
     }
 

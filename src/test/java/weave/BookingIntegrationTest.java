@@ -16,7 +16,7 @@ import weave.booking.BookingService;
 import weave.Planner.LegRequest;
 import static org.junit.jupiter.api.Assertions.*;
 
-@SpringBootTest(properties={"routeweave.expiry-scan-ms=3600000","routeweave.notifications.enabled=false","spring.flyway.enabled=false"})
+@SpringBootTest(properties={"routeweave.expiry-scan-ms=3600000","routeweave.notifications.enabled=false","spring.flyway.enabled=false","routeweave.documents.enabled=false"})
 @DirtiesContext(classMode=DirtiesContext.ClassMode.AFTER_CLASS)
 class BookingIntegrationTest {
     // Native PostgreSQL runs without Docker. Apply the actual booking migrations,
@@ -28,7 +28,8 @@ class BookingIntegrationTest {
             var pg=EmbeddedPostgres.builder().start();
             var migrations=new ResourceDatabasePopulator(
                     new ClassPathResource("db/migration/V1__booking_schema.sql"),
-                    new ClassPathResource("db/migration/V3__booking_lifecycle.sql"));
+                    new ClassPathResource("db/migration/V3__booking_lifecycle.sql"),
+                    new ClassPathResource("db/migration/V4__durable_backend.sql"));
             migrations.execute(pg.getPostgresDatabase());
             return pg;
         } catch (Exception e) { throw new IllegalStateException("Cannot start PostgreSQL booking tests",e); }
@@ -44,12 +45,16 @@ class BookingIntegrationTest {
 
     @Autowired BookingService bookings;
     @Autowired JdbcTemplate jdbc;
+    @Autowired weave.booking.OutboxWorker outbox;
 
     private static final List<LegRequest> TRANSFER=List.of(
             new LegRequest("RW101",1,0,1), new LegRequest("RW202",1,0,1));
 
     @BeforeEach void cleanBookings() {
         String dynamic="select id from booking where owner_email <> 'sample@routeweave.test'";
+        jdbc.update("delete from booking_request");
+        jdbc.update("delete from booking_outbox");
+        jdbc.update("delete from booking_ticket");
         jdbc.update("delete from booking_notification where booking_id in ("+dynamic+")");
         jdbc.update("delete from payment_attempt where booking_id in ("+dynamic+")");
         jdbc.update("delete from seat_allocation where booking_id in ("+dynamic+")");
@@ -103,5 +108,30 @@ class BookingIntegrationTest {
         assertThrows(BookingService.Conflict.class,() -> bookings.hold("two@test.invalid",TRANSFER));
         var single=bookings.hold("three@test.invalid",List.of(TRANSFER.getFirst()));
         assertEquals("HELD",single.state());
+    }
+
+    @Test void holdIdempotencyAndDurableTicketDelivery() {
+        var first=bookings.hold("one@test.invalid",TRANSFER,"checkout-1");
+        assertEquals(first.id(),bookings.hold("one@test.invalid",TRANSFER,"checkout-1").id());
+        assertThrows(BookingService.Conflict.class,()->bookings.hold("one@test.invalid",List.of(TRANSFER.getFirst()),"checkout-1"));
+        bookings.confirm("one@test.invalid",first.id());
+        bookings.confirm("one@test.invalid",first.id());
+        assertEquals(1,jdbc.queryForObject("select count(*) from booking_outbox where booking_id=?",Integer.class,first.id()));
+        assertThrows(BookingService.Conflict.class,()->bookings.ticket("one@test.invalid",first.id()));
+        assertTrue(outbox.deliverOne());
+        assertFalse(outbox.deliverOne());
+        assertEquals(first.id(),bookings.ticket("one@test.invalid",first.id()).bookingId());
+        assertThrows(NoSuchElementException.class,()->bookings.ticket("other@test.invalid",first.id()));
+        assertEquals(1,jdbc.queryForObject("select count(*) from booking_notification where booking_id=?",Integer.class,first.id()));
+        assertEquals(1,jdbc.queryForObject("select count(*) from booking_ticket where booking_id=?",Integer.class,first.id()));
+    }
+
+    @Test void concurrentRetriesWithSameKeyCreateOneBooking() throws Exception {
+        try(var executor=Executors.newVirtualThreadPerTaskExecutor()) {
+            var a=executor.submit(()->bookings.hold("one@test.invalid",TRANSFER,"same"));
+            var b=executor.submit(()->bookings.hold("one@test.invalid",TRANSFER,"same"));
+            assertEquals(a.get(10,TimeUnit.SECONDS).id(),b.get(10,TimeUnit.SECONDS).id());
+        }
+        assertEquals(1,jdbc.queryForObject("select count(*) from booking_request where request_key='same'",Integer.class));
     }
 }

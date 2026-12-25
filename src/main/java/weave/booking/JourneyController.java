@@ -36,8 +36,8 @@ public class JourneyController {
     }
 
     @PostMapping("/holds")
-    public BookingService.Booking hold(Principal user,@RequestBody @Size(min=1,max=2) List<@NotNull @Valid HoldLeg> legs) {
-        return bookings.hold(user.getName(), legs.stream().map(l -> new LegRequest(l.bus(),l.seat(),l.start(),l.end())).toList());
+    public BookingService.Booking hold(Principal user,@RequestHeader(value="Idempotency-Key",required=false) String key,@RequestBody @Size(min=1,max=2) List<@NotNull @Valid HoldLeg> legs) {
+        return bookings.hold(user.getName(), legs.stream().map(l -> new LegRequest(l.bus(),l.seat(),l.start(),l.end())).toList(),key);
     }
 
     @GetMapping("/bookings")
@@ -61,6 +61,9 @@ public class JourneyController {
     public BookingService.Booking get(Principal user,@PathVariable UUID id) {
         return bookings.get(user.getName(),id);
     }
+
+    @GetMapping("/bookings/{id}/ticket")
+    public BookingService.Ticket ticket(Principal user,@PathVariable UUID id) { return bookings.ticket(user.getName(),id); }
 
     @PostMapping("/holds/{id}/confirm")
     public BookingService.Booking confirm(Principal user,@PathVariable UUID id) {

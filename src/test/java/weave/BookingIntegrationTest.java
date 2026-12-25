@@ -110,6 +110,24 @@ class BookingIntegrationTest {
         assertEquals("HELD",single.state());
     }
 
+    @Test void retryAfterConfirmationReturnsCurrentBookingState() {
+        var owner = "one@test.invalid";
+        var original = bookings.hold(owner, TRANSFER, "checkout");
+        bookings.confirm(owner, original.id());
+
+        var retry = bookings.hold(owner, TRANSFER, "checkout");
+        assertEquals(original.id(), retry.id());
+        assertEquals("CONFIRMED", retry.state());
+    }
+
+    @Test void sameKeyCannotReplayAnotherPassengersHold() {
+        bookings.hold("one@test.invalid", TRANSFER, "shared-key");
+        assertThrows(BookingService.Conflict.class,
+                () -> bookings.hold("two@test.invalid", TRANSFER, "shared-key"));
+        assertEquals(1, jdbc.queryForObject(
+                "select count(*) from booking_request where request_key='shared-key'", Integer.class));
+    }
+
     @Test void holdIdempotencyAndDurableTicketDelivery() {
         var first=bookings.hold("one@test.invalid",TRANSFER,"checkout-1");
         assertEquals(first.id(),bookings.hold("one@test.invalid",TRANSFER,"checkout-1").id());

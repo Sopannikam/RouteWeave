@@ -72,7 +72,7 @@ The assistant cannot reserve seats, change fares or confirm payments. The bookin
 
 ## Test evidence
 
-The [21 December 2026 CI run](https://github.com/Sopannikam/RouteWeave/actions/runs/50831318757) passed all 10 Java tests, the React production build and the Docker Compose smoke test. The PostgreSQL concurrency test includes 100 transactions competing for one two-leg itinerary.
+The [25 December 2026 CI run](https://github.com/Sopannikam/RouteWeave/actions/runs/51739514843) passed all 21 Java tests, the React production build and the Docker Compose smoke test. The PostgreSQL concurrency test includes 100 transactions competing for one two-leg itinerary.
 
 | Correctness assertion | Result |
 | --- | ---: |
@@ -109,7 +109,7 @@ RouteWeave is a self-contained portfolio implementation. Timetables, operator po
 
 ## Backend and AI-native upgrade
 
-The upgrade branch adds retry-safe booking holds (optional `Idempotency-Key`), a transactional PostgreSQL outbox for durable in-app notifications and ticket records, and an operator-authorized asynchronous PDF/text ingestion workflow. It retains the seed routes, booking contract, local AI fallback, and simulated payment scope.
+RouteWeave supports retry-safe booking holds (optional `Idempotency-Key`), a transactional PostgreSQL outbox for durable in-app notifications and ticket records, and an operator-authorized asynchronous PDF/text ingestion workflow. It retains the seed routes, booking contract, local AI fallback, and simulated payment scope.
 
 - **Operator documents:** authorize an existing account with role `OPERATOR` or `ADMIN`; submit public fictional travel policy PDF/text to `POST /api/operator/documents` (multipart field `file`), then poll `GET /api/operator/documents/{id}`. Documents are limited to 2 MB, 50 PDF pages and 40 chunks. Only publish public policy material: the current demo has one shared operator corpus. Keyword retrieval works without an AI provider; the AI profile embeds chunks with page citations. No OCR.
 - **Read-only AI tools:** route search, fare calculation, policy evidence, caller-owned booking status and optional weather. Tools never write reservations or payments; the booking engine remains authoritative. Use the `ai` profile and an API key to enable model calls.

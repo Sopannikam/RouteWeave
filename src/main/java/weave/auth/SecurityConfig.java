@@ -25,8 +25,10 @@ import org.springframework.security.web.SecurityFilterChain;
 public class SecurityConfig {
     @Bean PasswordEncoder passwordEncoder() { return new BCryptPasswordEncoder(); }
 
-    @Bean SecretKey signingKey(@Value("${routeweave.jwt-secret:}") String configured) {
+    @Bean SecretKey signingKey(@Value("${routeweave.jwt-secret:}") String configured,
+            @Value("${routeweave.security.production:false}") boolean production) {
         byte[] key=configured.getBytes(StandardCharsets.UTF_8);
+        if (key.length==0 && production) throw new IllegalArgumentException("A shared JWT secret is required in production");
         if (key.length==0) {
             key=new byte[32];
             new SecureRandom().nextBytes(key); // local-only; tokens expire on restart
@@ -43,7 +45,7 @@ public class SecurityConfig {
     private JwtAuthenticationConverter converter() {
         var converter = new JwtAuthenticationConverter();
         converter.setJwtGrantedAuthoritiesConverter(jwt -> List.of(new SimpleGrantedAuthority(
-                "ROLE_"+("ADMIN".equals(jwt.getClaimAsString("role"))?"ADMIN":"USER"))));
+                "ROLE_"+switch (String.valueOf(jwt.getClaimAsString("role"))) { case "ADMIN" -> "ADMIN"; case "OPERATOR" -> "OPERATOR"; default -> "USER"; })));
         return converter;
     }
 
@@ -55,6 +57,7 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.POST,"/api/auth/register","/api/auth/login","/api/auth/refresh","/api/auth/logout","/api/assistant","/api/assistant/stream").permitAll()
                 .requestMatchers(HttpMethod.GET,"/api/cities","/api/routes","/actuator/health").permitAll()
                 .requestMatchers("/actuator/**","/api/admin/**").hasRole("ADMIN")
+                .requestMatchers("/api/operator/**").hasAnyRole("OPERATOR","ADMIN")
                 .anyRequest().authenticated())
             .oauth2ResourceServer(s -> s.jwt(j -> j.jwtAuthenticationConverter(converter()))).build();
     }

@@ -10,7 +10,7 @@ import org.springframework.stereotype.Component;
 
 @Component
 public class PolicyRetriever {
-    public record Source(String id,String operator,String version,String section,String content) {}
+    public record Source(String id,String operator,String version,String section,String content, String documentId, Integer page) {}
     public record Evidence(List<Source> sources,boolean vectorSearch) {}
     static final String OPERATOR="weave-demo", VERSION="2026-01";
     private final JdbcTemplate jdbc;
@@ -29,13 +29,13 @@ public class PolicyRetriever {
                 indexMissing(model);
                 String vector=vector(model.embed(question));
                 var sources=jdbc.query("""
-                    select id,operator_id,version,section,content from policy_chunk
+                    select id,operator_id,version,section,content,document_id,source_page from policy_chunk
                     where operator_id=? and version=? and embedding is not null
                       and 1-(embedding <=> cast(? as vector)) >= 0.25
                     order by embedding <=> cast(? as vector) limit 3
                     """,(rs,n) -> new Source(rs.getString(1),rs.getString(2),rs.getString(3),
-                            rs.getString(4),rs.getString(5)),OPERATOR,VERSION,vector,vector);
-                return new Evidence(sources,true);
+                            rs.getString(4),rs.getString(5),rs.getString(6),rs.getObject(7,Integer.class)),OPERATOR,VERSION,vector,vector);
+                return sources.isEmpty()?new Evidence(keywordSearch(question),false):new Evidence(sources,true);
                 });
             }
         } catch (RuntimeException e) {
@@ -55,10 +55,12 @@ public class PolicyRetriever {
         }
     }
 
+    public List<Source> keywordEvidence(String question) { return keywordSearch(question); }
+
     private List<Source> keywordSearch(String question) {
         var words=terms(question);
-        var all=jdbc.query("select id,operator_id,version,section,content from policy_chunk where operator_id=? and version=?",
-                (rs,n) -> new Source(rs.getString(1),rs.getString(2),rs.getString(3),rs.getString(4),rs.getString(5)),
+        var all=jdbc.query("select id,operator_id,version,section,content,document_id,source_page from policy_chunk where operator_id=? and version=?",
+                (rs,n) -> new Source(rs.getString(1),rs.getString(2),rs.getString(3),rs.getString(4),rs.getString(5),rs.getString(6),rs.getObject(7,Integer.class)),
                 OPERATOR,VERSION);
         return all.stream().filter(s -> score(s,words)>0)
                 .sorted(Comparator.<Source>comparingLong(s -> score(s,words)).reversed().thenComparing(Source::id))
@@ -77,7 +79,7 @@ public class PolicyRetriever {
                 .filter(w -> w.length()>2 && !stop.contains(w)).collect(Collectors.toSet());
     }
 
-    private String vector(float[] values) {
+    static String vector(float[] values) {
         if (values.length!=1536) throw new IllegalArgumentException("Expected 1536-dimensional embeddings");
         StringJoiner out=new StringJoiner(",","[","]");
         for (float v : values) {

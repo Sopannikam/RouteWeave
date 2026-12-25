@@ -27,5 +27,6 @@ public class BookingLifecycle {
                 (rs, n) -> rs.getObject(1, UUID.class), Timestamp.from(clock.instant()));
         for (UUID id : ids) bookings.expire(id);
         jdbc.update("delete from refresh_token where expires_at <= ?", Timestamp.from(clock.instant()));
+        jdbc.update("delete from request_rate_window where window_start < now() - interval '1 hour'");
     }
 }
